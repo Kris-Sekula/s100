@@ -1,7 +1,9 @@
-# MFM emulator filename display — 128x64 SSD1306 OLED on J7 I2C2
+# MFM emulator filename display — 128x64 OLED on J7 I2C2
 
 A standalone daemon that shows the filename of the file currently being
-emulated on a 0.96" I2C OLED (or 1.3"). It does not modify `mfm_emu`, the PRU code,
+emulated on a 0.96" I2C OLED (or 1.3"). The display controller
+(SSD1306 vs SH1106) is auto-detected at startup — see "Display
+controller" below. It does not modify `mfm_emu`, the PRU code,
 or any emulation file, so a missing or dead display cannot affect
 emulation.
 
@@ -27,7 +29,7 @@ The PCB has two options:
 ## Dependencies: none beyond python3
 
 The daemon uses **only the Python standard library**: raw `/dev/i2c-*`
-ioctls to drive the SSD1306, plus a built-in 5x7 font. No luma.oled,
+ioctls to drive the OLED, plus a built-in 5x7 font. No luma.oled,
 no Pillow, no pip, no apt installs.
 
 ## Verified against the following HW setup:
@@ -84,6 +86,7 @@ Expected screen (autostart, single drive), FlashFloppy-style:
   /home/debian
   emufile_a        <- double-size font
   Running
+  eth0: 192.168.0.59
 ```
 
 Single disk only: the daemon tracks just the first file (EmuFN1 /
@@ -103,6 +106,15 @@ The layout follows FlashFloppy's 128x64 OLED default
   emulator is not currently running. The voltage is deliberately
   never shown on the display; on power loss the line becomes the
   static `POWER LOSS - SHUTDOWN` (see below).
+- Line 4 (small): the board's IPv4 address, e.g.
+  `eth0: 192.168.0.59` — handy when the emulator is running
+  headless and you want to SSH in. Read with the SIOCGIFADDR ioctl
+  (stdlib only, no subprocess) and re-read every tick, so a DHCP
+  change shows up on its own. If the interface has no address
+  (cable out, DHCP pending) the line reads `eth0: no IP` rather
+  than disappearing. Interface is configurable with
+  `MFM_OLED_IFACE` (default `eth0`); set it to `off` to hide the
+  line and restore the original three-line layout.
 
 Power loss: the board input voltage is read from the same
 BeagleBone ADC node `powerfail` watches
@@ -110,17 +122,26 @@ BeagleBone ADC node `powerfail` watches
 raw * 1.8 / 4096 / scale). The scale and threshold are parsed from
 a running `powerfail` process's command line when one is present,
 otherwise `powerfail`'s defaults apply (scale 0.125, threshold
-11.5 V). The daemon monitors the voltage every tick but never
-displays it: in the normal state the line is just `Running` /
-`Idle`, and if the voltage falls below the threshold for two
-consecutive 0.25 s ticks, line 3 becomes the static
+11.5 V). The voltage is watched by a dedicated monitor thread
+sampling every 50 ms — the same cadence `powerfail` uses — so the
+warning latches ~0.1 s after the drop, level with `powerfail`'s own
+trigger, and wakes the main loop to draw at once. (An earlier
+version sampled on the main loop's 0.25 s tick and needed two
+ticks — a 0.5 s latch. On a BeagleBone Green unit with an idle
+emulator, the whole shutdown finished before that latch could
+fire, so the warning never appeared; it only showed in a manual
+`powerfail` test where the board stayed alive.) The daemon
+monitors the voltage but never displays it: in the normal state
+the line is just `Running` / `Idle`, and if the voltage falls
+below the threshold for two consecutive 50 ms samples, line 3
+becomes the static
 `POWER LOSS - SHUTDOWN` and stays there — it overrides Running/Idle,
 since `powerfail` will have SIGINTed `mfm_emu` by then and the conf
 fallback would misleadingly say "Idle". The voltage at detection is
 still logged to the journal. That is the window while `powerfail`
 waits for `mfm_emu` to flush and exit and then runs its poweroff
 command, until the board itself powers off. A transient dip shorter
-than ~0.5 s does not trigger it, matching `powerfail`'s own
+than ~0.1 s does not trigger it, matching `powerfail`'s own
 multi-sample requirement. If the ADC cannot be read at all, no
 power-loss warning can be shown — the line stays plain
 Running/Idle, no guessed value. Note: unlike FlashFloppy, there is
@@ -213,11 +234,40 @@ Preview the layout without a display:
 python3 mfm_oled.py --dry-run
 ```
 
+## Display controller: SSD1306 vs SH1106
+
+Most 0.96" 128x64 modules are SSD1306; most 1.3" 128x64 modules
+are SH1106. Same resolution, same I2C address, same commands for
+everything this daemon uses — but the SH1106's display RAM is
+132 columns wide and the glass shows columns 2..129, while the
+SSD1306's RAM is exactly 128 wide. Driving an SH1106 as an
+SSD1306 therefore shifts the image two pixels left and leaves
+two columns of unwritten garbage at the right edge.
+
+The daemon detects the controller automatically at startup
+(`MFM_OLED_DRIVER`, default `auto`): it tries one I2C read — the
+SH1106 answers reads, the SSD1306's I2C interface is write-only
+and NAKs them (the same probe FlashFloppy has used since v2.4a).
+On an SH1106 every page write then starts at column 2. Set
+`MFM_OLED_DRIVER=ssd1306` or `=sh1106` to pin a controller and
+skip detection. The journal's "display opened" line reports what
+was detected, e.g. `(controller sh1106, column offset 2)`.
+
 ## Troubleshooting
 
 - Display blank, service running: check `journalctl -u mfm-oled` —
   "cannot open display" means the I2C address/bus is wrong or the
   module is unpowered. Re-run `sudo i2cdetect -y -r 2`.
+- Display shows two columns of garbage at the right edge (and the
+  image shifted two pixels left): an SH1106 panel being driven as
+  an SSD1306 — auto-detection should handle this; if it doesn't,
+  pin it with `MFM_OLED_DRIVER=sh1106` (see "Display controller"
+  above).
+- Power-loss warning never appears, but shutdown works: you are
+  running an older `mfm_oled.py` whose warning latched on the
+  0.25 s main-loop tick (0.5 s) and lost the race against a fast
+  idle shutdown. Update to the current version (50 ms monitor
+  thread, ~0.1 s latch).
 - Display shows `(idle)` names but the emulator is running: the daemon
   could not find an `mfm_emu` process in `/proc`. Check
   `ps -C mfm_emu -o pid,args` and compare with what the daemon parses.

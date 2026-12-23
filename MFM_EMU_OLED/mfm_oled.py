@@ -37,12 +37,15 @@ entirely, by request.
 
 Power status (see the "Power status" section below): the daemon also
 reads the board input voltage from the same BeagleBone ADC node that
-powerfail watches. The voltage is never shown on the display --
-the status line is just "Running" / "Idle" normally, and the static
-line "POWER LOSS - SHUTDOWN" once that voltage falls below
-powerfail's threshold. The static line stays up while powerfail
-SIGINTs mfm_emu and runs its poweroff command, until the board
-itself powers off.
+powerfail watches, in a dedicated thread sampling every 50 ms (the
+same cadence powerfail uses), so the warning latches ~0.1 s after
+the drop -- level with powerfail's own trigger, instead of up to
+0.5 s behind it on the main loop's 0.25 s tick. The voltage is never
+shown on the display -- the status line is just "Running" / "Idle"
+normally, and the static line "POWER LOSS - SHUTDOWN" once that
+voltage falls below powerfail's threshold. The static line stays up
+while powerfail SIGINTs mfm_emu and runs its poweroff command, until
+the board itself powers off.
 
 mfm_emu never swaps images mid-run, so the filename itself only
 changes at start/restart; the daemon ticks every 0.25 s mainly to
@@ -51,6 +54,10 @@ content changes.
 
 Layout (FlashFloppy-style, see build_layout below): small path line,
 large (double-size) filename, small status line, centered on screen.
+An optional fourth small line under the status shows the board's
+IPv4 address ("eth0: 192.168.0.59", or "eth0: no IP" when the
+interface has no address) -- see the network line notes below.
+The four-line block is 52 px tall and stays centered.
 
 Two buttons (GPIO2_22 Next, GPIO2_23 Prev, active-low to ground
 with a 3.3V pull-up) browse the valid emulation files in the same
@@ -98,6 +105,7 @@ import queue
 import re
 import shlex
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -145,6 +153,12 @@ if OLED_DRIVER not in ("auto", "ssd1306", "sh1106"):
 I2C_DEV = os.environ.get("MFM_OLED_I2C_DEV") or ("/dev/i2c-%d" % I2C_BUS)
 WIDTH = 128
 HEIGHT = 64
+
+# Optional 4th display line: the IPv4 address of this interface
+# (MFM_OLED_IFACE, default eth0). Set it to "" / "off" / "none" to
+# hide the line and keep the original three-line layout.
+IFACE = os.environ.get("MFM_OLED_IFACE", "eth0").strip()
+SHOW_IP = IFACE.lower() not in ("", "off", "none")
 RETRY_SECONDS = 10.0
 CONF_PATH = os.environ.get("MFM_OLED_CONF", "/etc/mfm_emu.conf")
 PROC_ROOT = os.environ.get("MFM_OLED_PROC", "/proc")
@@ -333,12 +347,17 @@ ADC_DEV = os.environ.get("MFM_OLED_ADC_DEV",
                          "/sys/bus/iio/devices/iio:device0/in_voltage0_raw")
 ADC_DEFAULT_SCALE = 0.125
 ADC_DEFAULT_THRESHOLD = 11.5
-# Consecutive below-threshold ticks (0.25 s each) before the power-loss
-# warning latches on. powerfail itself needs 2 samples at 50 ms, so a
-# 2-tick confirmation here still leaves the warning up for the whole
-# mfm_emu shutdown window, while filtering out a transient dip that
-# powerfail would ignore.
+# Consecutive below-threshold samples before the power-loss
+# warning latches on. The samples are taken by the PowerMonitor
+# thread (see below), not by the main loop: powerfail itself needs
+# 2 samples at 50 ms, so a 2-sample confirmation here still leaves
+# the warning up for the whole mfm_emu shutdown window, while
+# filtering out a transient dip that powerfail would ignore.
 POWER_LOSS_TICKS = 2
+# The monitor thread's sampling cadence -- deliberately the same
+# 50 ms powerfail uses, so the warning latches ~0.1 s after the
+# drop, level with powerfail's own trigger.
+POWER_POLL_SECONDS = 0.05
 
 
 def _parse_powerfail_args(argv):
@@ -415,6 +434,100 @@ def power_status(proc_root=PROC_ROOT):
     if voltage is None:
         return None, threshold, False
     return voltage, threshold, voltage < threshold
+
+
+class PowerMonitor(object):
+    """Watch the board input voltage in a dedicated thread.
+
+    The main loop ticks every 0.25 s, which is too slow for the
+    power-loss warning: on an idle system powerfail triggers at
+    ~0.1 s and the board can be off before the main loop's second
+    below-threshold tick (0.5 s) -- exactly what happened on Kris's
+    second (BeagleBone Green) unit, where the daemon latched and
+    drew the warning only when the board stayed alive (a manual
+    powerfail test with an echo powercmd). This thread samples the
+    ADC at the same 50 ms cadence powerfail uses and latches after
+    POWER_LOSS_TICKS consecutive below-threshold samples, so the
+    warning is ready ~0.1 s after the drop, level with powerfail's
+    own trigger. It never touches the display: it only shares the
+    latched state with the main loop (which still owns all display
+    state) and sets `wake` on latch/recovery transitions, so the
+    main loop wakes from its 0.25 s wait and draws at once.
+    An unreadable ADC (overlay not loaded, transient read failure)
+    is not a decision: the counters hold and the latch keeps its
+    state, exactly as the main loop used to treat it as unknown.
+    """
+
+    def __init__(self, proc_root=PROC_ROOT, adc_dev=None):
+        self.proc_root = proc_root
+        self.adc_dev = adc_dev
+        self._lock = threading.Lock()
+        self._latched = False
+        self._voltage = None
+        self.wake = threading.Event()
+
+    def snapshot(self):
+        """Return (last_voltage_or_None, latched_bool). Thread-safe."""
+        with self._lock:
+            return self._voltage, self._latched
+
+    def start(self, stop_check):
+        """Start the monitor thread. Returns it (daemon thread)."""
+        thread = threading.Thread(target=self._run, args=(stop_check,),
+                                  daemon=True)
+        thread.start()
+        return thread
+
+    def _set_latched(self, latched, voltage):
+        with self._lock:
+            changed = (latched != self._latched)
+            self._latched = latched
+            self._voltage = voltage
+        if changed:
+            # Wake the main loop only on a transition, never on
+            # every poll -- otherwise the loop would spin while a
+            # loss is latched, instead of sleeping its 0.25 s tick.
+            self.wake.set()
+
+    def _run(self, stop_check):
+        below = 0
+        above = 0
+        scale, threshold = ADC_DEFAULT_SCALE, ADC_DEFAULT_THRESHOLD
+        polls = 0
+        while not stop_check():
+            try:
+                polls += 1
+                if polls % 20 == 1:
+                    # Refresh scale/threshold from a running
+                    # powerfail about once a second, not every poll.
+                    scale, threshold = find_powerfail_params(
+                        self.proc_root)
+                voltage = read_input_voltage(scale, self.adc_dev)
+                with self._lock:
+                    self._voltage = voltage
+                if voltage is not None and voltage < threshold:
+                    below += 1
+                    above = 0
+                    if below >= POWER_LOSS_TICKS:
+                        if not self._latched:
+                            print("mfm-oled: input voltage %.1fV below "
+                                  "threshold -- power loss" % voltage,
+                                  flush=True)
+                        self._set_latched(True, voltage)
+                elif voltage is not None:
+                    above += 1
+                    below = 0
+                    if above >= POWER_LOSS_TICKS:
+                        if self._latched:
+                            print("mfm-oled: input voltage %.1fV above "
+                                  "threshold -- power restored" % voltage,
+                                  flush=True)
+                        self._set_latched(False, voltage)
+                # voltage is None: unreadable ADC, no decision.
+            except Exception as exc:
+                print("mfm-oled: power monitor error: %s" % exc,
+                      flush=True)
+            time.sleep(POWER_POLL_SECONDS)
 
 
 # ---- Built-in 5x7 font ---------------------------------------------------
@@ -559,9 +672,50 @@ def resolve_path(path, base_dir):
     return path
 
 
+# ---- Network status line (optional 4th line) ---------------------------
+#
+# The board's IPv4 address, read with the SIOCGIFADDR ioctl --
+# standard library only, no `ip`/`ifconfig` subprocess. The socket
+# is cached; the query is one local ioctl per tick and generates no
+# network traffic.
+
+_SIOCGIFADDR = 0x8915
+_ipv4_socket = None
+
+
+def get_interface_ipv4(ifname):
+    """IPv4 address of `ifname` as a dotted string, or None if the
+    interface does not exist or has no address (cable out, DHCP not
+    yet done). Never raises."""
+    global _ipv4_socket
+    try:
+        if _ipv4_socket is None:
+            _ipv4_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        ifreq = struct.pack("16sH14s",
+                            ifname.encode("ascii", "ignore")[:15],
+                            socket.AF_INET, b"\x00" * 14)
+        reply = fcntl.ioctl(_ipv4_socket.fileno(), _SIOCGIFADDR, ifreq)
+        return socket.inet_ntoa(reply[20:24])
+    except (OSError, UnicodeError):
+        return None
+
+
+def ip_line_text():
+    """The 4th layout line: "eth0: 192.168.0.59", or None when the
+    line is disabled (MFM_OLED_IFACE=off). An interface with no
+    address shows "eth0: no IP" rather than a blank line, so a
+    missing network is visible instead of silent."""
+    if not SHOW_IP:
+        return None
+    addr = get_interface_ipv4(IFACE)
+    if addr is None:
+        return _truncate_small("%s: no IP" % IFACE)
+    return _truncate_small("%s: %s" % (IFACE, addr))
+
+
 def build_layout(pairs, running, voltage=None, power_loss=False,
-                 base_dir=None, status_override=None):
-    """Return (path_line, filename, status_line) for the three rows.
+                 base_dir=None, status_override=None, ip_line=None):
+    """Return (path_line, filename, status_line, ip_line) for the rows.
 
     Single-disk only, by request: only the FIRST file is tracked
     (EmuFN1 / the first --file entry, "file A"). Any second file
@@ -596,21 +750,21 @@ def build_layout(pairs, running, voltage=None, power_loss=False,
     """
     if not pairs:
         if power_loss:
-            return ("-", "no file", "POWER LOSS - SHUTDOWN")
+            return ("-", "no file", "POWER LOSS - SHUTDOWN", ip_line)
         if status_override is not None:
-            return ("-", "no file", status_override)
-        return ("-", "no file", "No file")
+            return ("-", "no file", status_override, ip_line)
+        return ("-", "no file", "No file", ip_line)
     drive, path = pairs[0]
     path = resolve_path(path, base_dir)
     directory = os.path.dirname(path) or "."
     path_line = _truncate_small(directory)
     filename = os.path.basename(path)
     if power_loss:
-        return (path_line, filename, "POWER LOSS - SHUTDOWN")
+        return (path_line, filename, "POWER LOSS - SHUTDOWN", ip_line)
     if status_override is not None:
-        return (path_line, filename, status_override)
+        return (path_line, filename, status_override, ip_line)
     state = "Running" if running else "Idle"
-    return (path_line, filename, state)
+    return (path_line, filename, state, ip_line)
 
 
 # ---- Framebuffer rendering ----------------------------------------------
@@ -640,29 +794,43 @@ def _draw_centered(fb, y0, text, scale):
     _draw_text(fb, max(0, (WIDTH - width) // 2), y0, text, scale)
 
 
-def render_layout(path_line, filename, status_line, name_offset=0):
-    """Render the three-line layout to an SSD1306 framebuffer.
+def render_layout(path_line, filename, status_line, name_offset=0,
+                  ip_line=None):
+    """Render the layout to an SSD1306 framebuffer.
+
+    Three rows (path / filename / status), plus a fourth small row
+    with the IP line when `ip_line` is given: the block grows from
+    40 px to 52 px and stays centered (y = 6..58 of 64).
 
     Bit (y % 8) of byte [page * 128 + x] is pixel (x, y).
     `name_offset` is the scroll window into a long filename.
     """
     fb = bytearray(WIDTH * (HEIGHT // 8))
-    y_path = LAYOUT_Y0
+    total = LAYOUT_HEIGHT
+    if ip_line:
+        total += LAYOUT_GAP + CHAR_HEIGHT
+    y_path = (HEIGHT - total) // 2
     y_name = y_path + CHAR_HEIGHT + LAYOUT_GAP
     y_status = y_name + LARGE_CHAR_HEIGHT + LAYOUT_GAP
     _draw_centered(fb, y_path, path_line, 1)
     window = filename[name_offset:name_offset + LARGE_CHARS]
     _draw_centered(fb, y_name, window, LARGE_SCALE)
     _draw_centered(fb, y_status, status_line, 1)
+    if ip_line:
+        _draw_centered(fb, y_status + CHAR_HEIGHT + LAYOUT_GAP,
+                       _truncate_small(ip_line), 1)
     return fb
 
 
 def render_screen(pairs, running, name_offset=0, voltage=None,
-                  power_loss=False, base_dir=None, status_override=None):
+                  power_loss=False, base_dir=None, status_override=None,
+                  ip_line=None):
     """Convenience wrapper: layout + render in one call."""
-    path_line, filename, status_line = build_layout(
-        pairs, running, voltage, power_loss, base_dir, status_override)
-    return render_layout(path_line, filename, status_line, name_offset)
+    path_line, filename, status_line, ip_line = build_layout(
+        pairs, running, voltage, power_loss, base_dir, status_override,
+        ip_line)
+    return render_layout(path_line, filename, status_line, name_offset,
+                         ip_line)
 
 
 def framebuffer_to_ascii(fb):
@@ -803,9 +971,11 @@ def open_display():
 
 
 def draw(device, pairs, running, name_offset=0, voltage=None,
-         power_loss=False, base_dir=None, status_override=None):
+         power_loss=False, base_dir=None, status_override=None,
+         ip_line=None):
     device.display(render_screen(pairs, running, name_offset, voltage,
-                                 power_loss, base_dir, status_override))
+                                 power_loss, base_dir, status_override,
+                                 ip_line))
 
 
 # ---- Two-button file selection (FlashFloppy-style) --------------------
@@ -1332,7 +1502,8 @@ def main(argv):
         # reading is enough to preview the warning.
         print(framebuffer_to_ascii(render_screen(pairs, running, 0,
                                                  voltage, below,
-                                                 base_dir)))
+                                                 base_dir,
+                                                 ip_line=ip_line_text())))
         return 0
     once = "--once" in argv
     signal.signal(signal.SIGTERM, _on_signal)
@@ -1344,8 +1515,13 @@ def main(argv):
     scroll_offset = 0
     scroll_phase = "hold_start"
     scroll_ticks = 0
-    # Power-loss latch state (see POWER_LOSS_TICKS above).
-    below_ticks = 0
+    # Power loss is watched by a dedicated 50 ms monitor thread
+    # (see PowerMonitor): it latches ~0.1 s after the drop and
+    # wakes this loop through power_monitor.wake, so the warning
+    # draws at once instead of waiting out the 0.25 s tick.
+    # --once draws a single snapshot, so it skips the thread and
+    # takes one live reading instead (same as --dry-run).
+    power_monitor = PowerMonitor()
     power_loss = False
     # Button browsing state. The poller thread only queues events;
     # all session/commit/display decisions happen here, in the main
@@ -1355,6 +1531,7 @@ def main(argv):
     button_events = queue.Queue()
     if not once:
         start_button_thread(button_events, lambda: _stop)
+        power_monitor.start(lambda: _stop)
     swap_error_until = 0.0
     swap_error_reason = None
     # Screen saver: starts counting from daemon start; any button
@@ -1364,20 +1541,17 @@ def main(argv):
     wake_pending = False  # a wake happened; send DISPLAY ON on draw
     while not _stop:
         pairs, running, base_dir = current_files()
-        voltage, _threshold, below = power_status()
-        if below:
-            below_ticks += 1
-            if below_ticks >= POWER_LOSS_TICKS:
-                if not power_loss:
-                    print("mfm-oled: input voltage %.1fV below threshold "
-                          "-- power loss" % voltage, flush=True)
-                power_loss = True
+        if once:
+            # Single snapshot: one below-threshold reading is enough
+            # to preview the warning (as in --dry-run).
+            voltage, _threshold, below = power_status()
+            power_loss = below
         else:
-            # Voltage back above threshold (or ADC unreadable and not
-            # below): clear the latch. A genuine loss never recovers,
-            # so the warning stays up until the board powers off.
-            below_ticks = 0
-            power_loss = False
+            voltage, power_loss = power_monitor.snapshot()
+            # The snapshot already captured any transition, so the
+            # wake event can be cleared before the next wait; a
+            # transition during this iteration wakes the wait below.
+            power_monitor.wake.clear()
         # ---- Button browsing / commit (main loop only) ---------------
         now = time.monotonic()
         current_resolved = None
@@ -1447,10 +1621,10 @@ def main(argv):
             status_override = browse_session.preview_status()
         elif now < swap_error_until and not power_loss:
             status_override = "Swap failed"
-        path_line, filename, status_line = build_layout(
+        path_line, filename, status_line, ip_text = build_layout(
             display_pairs, running, voltage, power_loss, base_dir,
-            status_override)
-        layout = (path_line, filename, status_line)
+            status_override, ip_line=ip_line_text())
+        layout = (path_line, filename, status_line, ip_text)
         layout_changed = (layout != last_layout)
         if layout_changed:
             # New file / state: restart the scroll from the beginning.
@@ -1517,7 +1691,8 @@ def main(argv):
                     device.display_on()
                     wake_pending = False
                 draw(device, display_pairs, running, scroll_offset,
-                     voltage, power_loss, base_dir, status_override)
+                     voltage, power_loss, base_dir, status_override,
+                     ip_line=ip_text)
                 last_key = key
                 if layout != getattr(main, "_logged_layout", None):
                     main._logged_layout = layout
@@ -1552,7 +1727,9 @@ def main(argv):
                     screensaver.blanked = False
         if once:
             break
-        time.sleep(TICK_SECONDS)
+        # Wait out the tick, but wake at once when the power monitor
+        # latches or recovers, so the warning draws immediately.
+        power_monitor.wake.wait(TICK_SECONDS)
     if device is not None:
         try:
             device.clear()
