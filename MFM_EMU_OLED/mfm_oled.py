@@ -55,8 +55,11 @@ content changes.
 Layout (FlashFloppy-style, see build_layout below): small path line,
 large (double-size) filename, small status line, centered on screen.
 An optional fourth small line under the status shows the board's
-IPv4 address ("eth0: 192.168.0.59", or "eth0: no IP" when the
-interface has no address) -- see the network line notes below.
+IPv4 address ("wlan0: 192.168.0.66"). Interfaces are tried in
+priority order (default wlan0, then eth0): the first one that has
+an address is shown, so with both up wlan0 wins, and with only one
+up that one is shown. "wlan0/eth0: no IP" when neither has an
+address -- see the network line notes below.
 The four-line block is 52 px tall and stays centered.
 
 Two buttons (GPIO2_22 Next, GPIO2_23 Prev, active-low to ground
@@ -154,11 +157,17 @@ I2C_DEV = os.environ.get("MFM_OLED_I2C_DEV") or ("/dev/i2c-%d" % I2C_BUS)
 WIDTH = 128
 HEIGHT = 64
 
-# Optional 4th display line: the IPv4 address of this interface
-# (MFM_OLED_IFACE, default eth0). Set it to "" / "off" / "none" to
-# hide the line and keep the original three-line layout.
-IFACE = os.environ.get("MFM_OLED_IFACE", "eth0").strip()
-SHOW_IP = IFACE.lower() not in ("", "off", "none")
+# Optional 4th display line: the IPv4 address of the first interface,
+# in priority order, that has one. MFM_OLED_IFACE is a comma-separated
+# priority list (default "wlan0,eth0": Wi-Fi preferred when both are
+# up, otherwise whichever one is up). A single name ("eth0") still
+# works as before. Set it to "" / "off" / "none" to hide the line and
+# keep the original three-line layout.
+_IFACE_SPEC = os.environ.get("MFM_OLED_IFACE", "wlan0,eth0").strip()
+SHOW_IP = _IFACE_SPEC.lower() not in ("", "off", "none")
+IFACES = [n.strip() for n in _IFACE_SPEC.split(",") if n.strip()] \
+    if SHOW_IP else []
+SHOW_IP = SHOW_IP and bool(IFACES)
 RETRY_SECONDS = 10.0
 CONF_PATH = os.environ.get("MFM_OLED_CONF", "/etc/mfm_emu.conf")
 PROC_ROOT = os.environ.get("MFM_OLED_PROC", "/proc")
@@ -701,16 +710,26 @@ def get_interface_ipv4(ifname):
 
 
 def ip_line_text():
-    """The 4th layout line: "eth0: 192.168.0.59", or None when the
-    line is disabled (MFM_OLED_IFACE=off). An interface with no
-    address shows "eth0: no IP" rather than a blank line, so a
-    missing network is visible instead of silent."""
+    """The 4th layout line, or None when the line is disabled
+    (MFM_OLED_IFACE=off).
+
+    Walks IFACES in priority order and shows the first interface that
+    has an IPv4 address ("wlan0: 192.168.0.66"), so with the default
+    "wlan0,eth0" Wi-Fi wins when both are up and either one is shown
+    when it is the only one up. If none has an address the line reads
+    "wlan0/eth0: no IP" rather than going blank, so a missing network
+    is visible instead of silent. An interface counts as "up" here
+    when it has an address: systemd-networkd drops the address when
+    the link loses carrier, so a dead link falls through to the next
+    interface.
+    """
     if not SHOW_IP:
         return None
-    addr = get_interface_ipv4(IFACE)
-    if addr is None:
-        return _truncate_small("%s: no IP" % IFACE)
-    return _truncate_small("%s: %s" % (IFACE, addr))
+    for ifname in IFACES:
+        addr = get_interface_ipv4(ifname)
+        if addr is not None:
+            return _truncate_small("%s: %s" % (ifname, addr))
+    return _truncate_small("%s: no IP" % "/".join(IFACES))
 
 
 def build_layout(pairs, running, voltage=None, power_loss=False,

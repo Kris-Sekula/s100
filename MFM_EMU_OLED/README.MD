@@ -86,7 +86,7 @@ Expected screen (autostart, single drive), FlashFloppy-style:
   /home/debian
   emufile_a        <- double-size font
   Running
-  eth0: 192.168.0.59
+  wlan0: 192.168.0.66
 ```
 
 Single disk only: the daemon tracks just the first file (EmuFN1 /
@@ -107,14 +107,23 @@ The layout follows FlashFloppy's 128x64 OLED default
   never shown on the display; on power loss the line becomes the
   static `POWER LOSS - SHUTDOWN` (see below).
 - Line 4 (small): the board's IPv4 address, e.g.
-  `eth0: 192.168.0.59` — handy when the emulator is running
-  headless and you want to SSH in. Read with the SIOCGIFADDR ioctl
-  (stdlib only, no subprocess) and re-read every tick, so a DHCP
-  change shows up on its own. If the interface has no address
-  (cable out, DHCP pending) the line reads `eth0: no IP` rather
-  than disappearing. Interface is configurable with
-  `MFM_OLED_IFACE` (default `eth0`); set it to `off` to hide the
-  line and restore the original three-line layout.
+  `wlan0: 192.168.0.66` — handy when the emulator is running
+  headless and you want to SSH in. Interfaces are tried in
+  priority order and the first one that has an address is shown:
+  the default is `wlan0,eth0`, so Wi-Fi wins when both are up,
+  and whichever one is up is shown when only one is. If neither
+  has an address (cable out, Wi-Fi down, DHCP pending) the line
+  reads `wlan0/eth0: no IP` rather than disappearing. An
+  interface counts as "up" when it has an address —
+  systemd-networkd drops the address when a link loses carrier,
+  so a dead link falls through to the next interface. The
+  priority list is configurable with `MFM_OLED_IFACE`
+  (comma-separated, e.g. `MFM_OLED_IFACE=eth0,wlan0` to prefer
+  wired, or a single name as before); set it to `off` to hide
+  the line and restore the original three-line layout. The
+  address is read with the SIOCGIFADDR ioctl (stdlib only, no
+  subprocess) and re-read every tick, so a DHCP change or a
+  Wi-Fi/wired failover shows up on its own.
 
 Power loss: the board input voltage is read from the same
 BeagleBone ADC node `powerfail` watches
