@@ -1,0 +1,1665 @@
+; ============================================================================
+; CPU 286 S-100 memory test                                               v18
+;
+; Cards: CPU 286 (this program in U25/U26, S1-4, S1-7 and S1-8 OFF), System
+; Support 1 at I/O 50h, and the memory cards to test: RAM 16, 17, 21, 22 or any
+; other static memory. No disk access.
+;
+; The program always runs from the EPROMs. It uses the 80286's protected mode,
+; because real mode reaches only the first of the 16 megabytes. Variables and
+; stack need 2 KB of RAM (the "workspace"): the 6116 on the System Support 1 at
+; 0FF000h, or if it isn't there the first good 2 KB at the start of a 64 KB page
+; on a card.
+;
+; EPROM layout: FFC000h-FFCFFFh (section lo) and FFF000h-FFFFFFh (section hi).
+; That is what a pair of 2764s shows with S1-7 and S1-8 OFF: LA13 (chip pin 2,
+; A12) selects the half. LA12 is ignored, so J2 can be at B-C or A-C. FFD000h
+; and FFE000h repeat the two halves.
+; There is no far jump before protected mode: the 286 must keep its reset CS base.
+; There is no POPF: early 80286s can let an interrupt through there.
+;
+; A "chunk" is 2 KB, the size of one 6116. Chunk number = address / 800h.
+; ============================================================================
+        cpu     286
+        bits    16
+CLK     equ     54h                     ; SS1 8253 counter 0, 2 MHz
+CLKC    equ     57h
+UDATA   equ     5Ch
+USTAT   equ     5Dh
+UMODE   equ     5Eh
+UCMD    equ     5Fh
+CKPT    equ     80h
+FMOTOR  equ     0C3h                    ; DISK 1A: 0 = boot EPROM and motors off
+
+SCODE   equ     1*8                     ; EPROM, code
+SROM    equ     2*8                     ; EPROM as "stack" before there is a workspace
+SSS1    equ     3*8                     ; 0FF000h, the RAM on the System Support 1
+PAGE0   equ     4                       ; index of the 256 data pages of 64 KB
+RUN0    equ     (PAGE0+256)*8           ; code segments for pages 0 to 15
+SS1CH   equ     0FF000h/800h
+LASTCH  equ     0FF8000h/800h-1         ; above this are the EPROMs
+SPOT    equ     7F8h                    ; the 8 bytes of a chunk used by the search
+NBAD    equ     64
+
+; --- workspace, 2 KB --------------------------------------------------------
+        absolute 0
+map     resb    1024                    ; one bit per chunk: memory found
+bad     resw    2*NBAD                  ; chunk number, bad data bits
+wid     resb    32                      ; one bit per page: 8-bit card
+nbad    resw    1
+full    resb    1                       ; bad list is full
+notes   resb    1                       ; 1 = gaps or repeats, 2 = workspace answers twice
+only    resb    1                       ; 1 = only the block moves
+incode  resb    1                       ; running code from RAM
+        alignb  2
+ss1ram  resb    1                       ; bits 6 and 7: SS1 chips found at 0FF000, 0FF800
+        alignb  2
+mirror  resw    1                       ; chunk address bits without effect
+wsch    resw    1                       ; chunk that holds the workspace
+first   resw    1                       ; range to test, in chunks
+last    resw    1
+cur     resw    1
+page    resw    1                       ; the piece under test
+lo      resw    1
+cnt     resw    1                       ; length in words
+passn   resw    1
+errs    resw    2                       ; since the start or the last C
+perr    resw    2                       ; errs at the start of this pass
+rerr    resw    2                       ; errs at the start of this piece
+lines   resw    1                       ; error lines left for this test
+lastp   resw    1                       ; last entry used in the bad list
+seed    resw    1
+t1      resw    1
+t2      resw    1
+farp    resw    2
+TOP     equ     SPOT
+
+%macro  SAY 1+
+        call    say
+        db      %1,0
+%endmacro
+%macro  RPUTS 1                         ; without a stack
+        mov     si,%1
+        mov     bp,%%r
+        jmp     rputs
+%%r:
+%endmacro
+%macro  RHEX 1
+        mov     dx,%1
+        mov     bp,%%r
+        jmp     rhex
+%%r:
+%endmacro
+
+        section lo start=0 vstart=0C000h
+; ============================================================================
+; Descriptors are marked "accessed", so the 286 has nothing to write into them
+gdt:    dw      0,0,0,0
+        dw      0FFFFh,0000h,9BFFh,0            ; EPROM, code, readable
+        dw      0FFFFh,0000h,93FFh,0            ; EPROM, data
+        dw      07FFh,0F000h,930Fh,0            ; SS1 RAM
+%assign i 0
+%rep 256
+        dw      0FFFFh,0,9300h+i,0
+%assign i i+1
+%endrep
+%assign i 0
+%rep 16
+        dw      0FFFFh,0,9B00h+i,0
+%assign i i+1
+%endrep
+gdtend:
+idt:
+%assign i 0
+%rep 32
+        dw      trap+4*i,SCODE,8600h,0
+%assign i i+1
+%endrep
+idtend:
+trap:                                   ; 4 bytes each
+%assign i 0
+%rep 32
+        mov     cl,i
+        jmp     short stopped
+%assign i i+1
+%endrep
+; An exception or NMI. Print its number and the top of the stack, no stack used.
+stopped:mov     ch,0
+        mov     bx,sp
+        mov     di,cx
+        mov     ax,ss
+        mov     es,ax
+        RPUTS   mstop
+        RHEX    di
+        RPUTS   mstack
+%assign i 0
+%rep 4
+        RHEX    [es:bx+i]
+%assign i i+2
+%endrep
+        cmp     byte [es:incode],1      ; means nothing if there is no workspace
+        jne     .nc
+        RPUTS   mcode
+.nc:    RPUTS   mkey
+.k:     in      al,USTAT
+        test    al,2
+        jz      .k
+        in      al,UDATA
+        jmp     start
+mstop:  db      13,10,'STOPPED: exception',0
+mstack: db      ', stack:',0
+mcode:  db      13,10,'It was running code from the RAM under test.',0
+mkey:   db      13,10,'Any key starts again.',13,10,0
+
+; ============================================================================
+; Commands
+menu:   mov     sp,TOP
+        cld
+        mov     byte [incode],0
+        call    badchips
+.m:     SAY     13,10,'G = go, B = block moves only, R = range, C = clear errors, M = map again, L = loop on an address',13,10,'> '
+        call    getkey
+        push    ax
+        call    putc
+        call    crlf
+        pop     ax
+        and     al,5Fh
+        cmp     al,'G'
+        je      .g
+        cmp     al,'B'
+        je      .bm
+        cmp     al,'R'
+        je      .r
+        cmp     al,'C'
+        je      .c
+        cmp     al,'L'
+        je      .l
+        cmp     al,'M'
+        jne     .m
+        jmp     mapit
+.g:     mov     al,0
+.bm:    mov     [only],al               ; not 0 for B
+        jmp     passes
+.c:     call    clear
+        jmp     .m
+.r:     SAY     'First address (hex): '
+        call    getadr
+        push    ax
+        SAY     13,10,'Last address (hex): '
+        call    getadr
+        pop     bx
+        cmp     ax,bx
+        jb      .r1
+        mov     [first],bx
+        mov     [last],ax
+        call    crlf
+        jmp     .m
+.r1:    SAY     13,10,'The last address is lower than the first',13,10
+        jmp     .m
+; write 5555, read, write AAAA, read; OUT 80h is the scope trigger
+.l:     SAY     'Address (hex): '
+        call    getadr                  ; AX = chunk, BX = offset, DX = page
+        and     bl,0FEh
+        mov     di,bx
+        cmp     ax,[wsch]
+        je      .lw
+        call    setpage
+        SAY     13,10,'Writing 5555 and AAAA, trigger = OUT 80h. Any key stops.',13,10
+        xor     dx,dx                   ; bits that ever read wrong
+.ll:    mov     al,0A0h
+        out     CKPT,al
+        mov     ax,5555h
+        mov     [es:di],ax
+        mov     cx,[es:di]
+        xor     cx,ax
+        or      dx,cx
+        not     ax
+        mov     [es:di],ax
+        mov     cx,[es:di]
+        xor     cx,ax
+        or      dx,cx
+        in      al,USTAT
+        test    al,2
+        jz      .ll
+        in      al,UDATA
+        SAY     'Bits that were wrong: '
+        call    hex4
+        call    crlf
+        jmp     .m
+.lw:    SAY     13,10,'The program uses that 2K itself',13,10
+        jmp     .m
+
+; read a hex address: AX = chunk, BX = offset, DX = page
+getadr: xor     bx,bx
+        xor     dx,dx
+.k:     call    getkey
+        cmp     al,13
+        je      .e
+        mov     ah,al
+        sub     al,'0'
+        cmp     al,10
+        jb      .d
+        mov     al,ah
+        and     al,5Fh
+        sub     al,'A'-10
+        cmp     al,10
+        jb      .k
+        cmp     al,16
+        jae     .k
+.d:     push    ax
+        mov     al,ah
+        call    putc
+        pop     ax
+        shl     dx,4
+        mov     cx,bx
+        shr     cx,12
+        or      dl,cl
+        mov     dh,0
+        shl     bx,4
+        or      bl,al
+        jmp     .k
+.e:     mov     ax,bx
+        shr     ax,11
+        mov     cx,dx
+        shl     cx,5
+        or      ax,cx
+        ret
+
+; ============================================================================
+; The bad list, with the chip names printed on the CompuPro boards
+badchips:
+        cmp     word [nbad],0
+        jne     .b
+        ret
+.b:     SAY     13,10,'Bad so far (even = D0-D7, odd = D8-D15):',13,10
+        mov     si,bad
+        mov     cx,[nbad]
+.n:     push    cx
+        push    si
+        mov     di,[si]                 ; chunk
+        mov     dx,[si+2]               ; bits
+        mov     ax,di
+        shr     ax,5
+        mov     [page],ax
+        mov     bx,wid
+        call    bit
+        test    [bx],al
+        jz      .w16
+; 8-bit card: one chip has both bytes
+        or      dl,dh
+        mov     dh,0
+        call    .adr
+        SAY     '     '
+        call    bitnos
+        SAY     '  RAM 17: '
+        mov     ax,di
+        and     al,31
+        shl     al,3
+        call    hex2
+        call    crlf
+        jmp     .x
+; 16-bit card: join the two chunks of a 4K block
+.w16:   and     di,-2
+        mov     bx,bad
+.p:     cmp     bx,si
+        jae     .later
+        mov     ax,[bx]
+        and     al,0FEh
+        cmp     ax,di
+        je      .x                      ; printed already
+        add     bx,4
+        jmp     .p
+.later: mov     cx,[nbad]
+        shl     cx,2
+        add     cx,bad
+.q:     cmp     bx,cx
+        jae     .pr
+        mov     ax,[bx]
+        and     al,0FEh
+        cmp     ax,di
+        jne     .q2
+        or      dx,[bx+2]
+.q2:    add     bx,4
+        jmp     .q
+.pr:    mov     bl,'A'
+        or      dl,dl
+        jz      .odd
+        call    .adr
+        SAY     ' even'
+        call    .names
+.odd:   inc     bx
+        or      dh,dh
+        jz      .x
+        mov     dl,dh
+        call    .adr
+        SAY     ' odd '
+        call    .names
+.x:     pop     si
+        pop     cx
+        add     si,4
+        dec     cx
+        jnz     .n
+        cmp     byte [full],0
+        je      .f
+        SAY     ' (list full, there are more)',13,10
+.f:     ret
+.adr:   push    dx
+        mov     al,' '
+        call    putc
+        mov     dx,[page]
+        mov     al,dl
+        call    hex2
+        mov     dx,di
+        shl     dx,11
+        call    hex4
+        pop     dx
+        ret
+.names: call    bitnos                  ; DL = bits, BL = A or B
+        SAY     '  RAM 16: '
+        mov     ax,di
+        shr     al,1
+        call    hex1
+        cmp     bl,'A'
+        jne     .o
+        SAY     '-EVEN'
+        jmp     short .e
+.o:     SAY     '-ODD '
+.e:     SAY     '  RAM 21: row '
+        mov     al,bl
+        call    putc
+        mov     ax,di
+        shr     al,4                    ; A16, A15
+        and     al,3
+        call    hex1
+        SAY     '  RAM 22: '
+        mov     al,[page]
+        and     al,3
+        call    hex1
+        mov     al,bl
+        call    putc
+        mov     ax,di
+        shr     al,3                    ; A15, A14
+        and     al,3
+        call    hex1
+        jmp     crlf
+
+bitnos: push    ax                      ; print the numbers of the bits in DL
+        push    cx
+        SAY     ' bit'
+        mov     cx,8
+        mov     ah,'0'
+.b:     shr     dl,1
+        jnc     .n
+        mov     al,' '
+        call    putc
+        mov     al,ah
+        call    putc
+.n:     inc     ah
+        loop    .b
+        pop     cx
+        pop     ax
+        ret
+
+clear:  xor     ax,ax
+        mov     [errs],ax
+        mov     [errs+2],ax
+        mov     [nbad],ax
+        mov     [full],al
+        mov     [passn],ax
+        mov     word [lastp],bad
+        mov     word [bad],-1
+        ret
+
+; Address lines inside the piece: does writing at lo XOR bit change lo?
+taddr:  mov     di,[lo]
+        mov     cx,1                    ; the address bit, A1 first
+.l:     shl     cx,1
+        jz      .hi
+        mov     si,di
+        xor     si,cx
+        mov     ax,si
+        sub     ax,di
+        jb      .l
+        shr     ax,1
+        cmp     ax,[cnt]
+        jae     .l
+        mov     word [es:di],5AA5h
+        mov     word [es:si],0A55Ah
+        cmp     word [es:di],0A55Ah     ; only an exact copy counts here
+        jne     .l
+        mov     word [es:di],3C96h      ; and the other way round
+        cmp     word [es:si],3C96h
+        jne     .l
+        push    cx
+        SAY     13,10,'   Address line A'
+        xor     ax,ax
+.n:     shr     cx,1
+        jz      .p
+        inc     ax
+        jmp     .n
+.p:     call    decw
+        SAY     ' has no effect: '
+        call    padi
+        SAY     ' and '
+        xchg    si,di
+        call    padi
+        xchg    si,di
+        SAY     ' are the same place'
+        call    count
+        pop     cx
+        jmp     .l
+.hi:    ret
+
+        times   0FFEh-($-$$) db 0FFh
+        dw      0                       ; set by build.py: sum of this half = 0
+
+        section hi start=1000h vstart=0F000h
+; ============================================================================
+start:  cli
+        cld
+        xor     cx,cx                   ; about 1 second in registers only
+        mov     dx,8
+.wait:  loop    .wait
+        dec     dx
+        jnz     .wait
+        mov     al,1
+        out     CKPT,al
+        in      al,UCMD                 ; 9600 baud, 8 data bits, no parity
+        jmp     $+2
+        mov     al,0EEh
+        out     UMODE,al
+        jmp     $+2
+        mov     al,7Eh
+        out     UMODE,al
+        jmp     $+2
+        mov     al,27h
+        out     UCMD,al
+        RPUTS   hello
+        xor     ax,ax
+        out     FMOTOR,al               ; or it would answer every memory read
+; both halves of the EPROM must add up to 0000
+        mov     si,0F000h
+        mov     bp,.s1
+        jmp     romsum
+.s1:    mov     di,bx
+        mov     si,0C000h
+        mov     bp,.s2
+        jmp     romsum
+.s2:    or      di,di
+        jz      .r1
+        RPUTS   mrom1
+        jmp     short .rw
+.r1:    or      bx,bx
+        jz      .r2
+        RPUTS   mrom2
+.rw:    RHEX    di
+        RHEX    bx
+        xor     cx,cx
+        loop    $
+        jmp     start
+.r2:    mov     si,pics                 ; both 8259As: initialize, mask everything
+        xor     dx,dx
+        mov     cx,10
+.pic:   mov     ax,[cs:si]
+        inc     si
+        inc     si
+        mov     dl,ah
+        out     dx,al
+        loop    .pic
+        mov     al,34h                  ; 8253 counter 0 free running
+        out     CLKC,al
+        jmp     $+2
+        xor     al,al
+        out     CLK,al
+        jmp     $+2
+        out     CLK,al
+; protected mode
+        lgdt    [cs:gdtp]
+        lidt    [cs:idtp]
+        smsw    ax
+        or      al,1
+        lmsw    ax
+        jmp     $+2
+        jmp     SCODE:.pm
+.pm:    mov     ax,SROM
+        mov     ss,ax
+        mov     sp,8000h                ; pushes go nowhere, but an exception is reported
+        mov     al,2
+        out     CKPT,al
+; look for 2 KB of good RAM for the workspace
+.find:  mov     dx,SSS1
+        mov     bp,.f1
+        jmp     wstest
+.f1:    je      .got
+        mov     dx,PAGE0*8
+.f2:    mov     bp,.f3
+        jmp     wstest
+.f3:    je      .got
+        add     dx,8
+        cmp     dx,(PAGE0+255)*8        ; not the EPROM page
+        jne     .f2
+        RPUTS   mnoram
+        mov     ax,PAGE0*8
+        mov     es,ax
+        mov     word [es:0],55AAh
+        mov     word [es:2],0AA55h
+        mov     di,[es:0]
+        RHEX    di
+        mov     cx,20
+.fw:    mov     dx,cx
+        xor     cx,cx
+        loop    $
+        mov     cx,dx
+        loop    .fw
+        jmp     .find
+.got:   mov     ds,dx
+        mov     ss,dx
+        mov     sp,TOP
+        mov     ax,SS1CH
+        cmp     dx,SSS1
+        je      .g1
+        mov     ax,dx
+        shr     ax,3
+        sub     ax,PAGE0
+        shl     ax,5
+.g1:    mov     [wsch],ax
+        mov     word [incode-1],0       ; and only
+        mov     word [first],0
+        mov     word [last],LASTCH
+        call    clear
+
+mapit:  mov     sp,TOP
+        call    search
+        call    showmap
+        SAY     13,10,'Testing. Any key stops and shows the menu.',13,10
+        jmp     passes
+
+; sum of 4 KB of EPROM at SI into BX, return to BP
+romsum: xor     bx,bx
+        mov     cx,800h
+.l:     add     bx,[cs:si]
+        rol     bx,1
+        inc     si
+        inc     si
+        loop    .l
+        jmp     bp
+
+; test 2 KB at DX:0 with registers only, ZF = good, return to BP
+wstest: mov     es,dx
+        mov     bx,0FFFFh
+.p:     xor     di,di
+        mov     cx,400h
+.w:     mov     ax,di
+        xor     ax,bx
+        stosw
+        loop    .w
+        xor     di,di
+        mov     cx,400h
+.r:     mov     ax,di
+        xor     ax,bx
+        scasw
+        jne     .no
+        loop    .r
+        add     bx,5555h                ; FFFF, 5554, AAA9, FFFE
+        cmp     bx,0FFFEh
+        jne     .p
+.no:    jmp     bp
+
+; ============================================================================
+; Find the memory. Only the 8 bytes at SPOT in each chunk are written, which the
+; workspace leaves free, so a card that shows up at several addresses can't harm it.
+search: SAY     13,10,'Looking for memory'
+        mov     byte [notes],0
+        mov     word [mirror],0
+        push    ds
+        pop     es
+        mov     di,map
+        mov     cx,512
+        xor     ax,ax
+        rep     stosw
+        mov     di,wid
+        mov     cx,16
+        rep     stosw
+; a bit counts as working if it follows a pattern and its inverse. The second
+; word is written in between, so that charge left on the bus does not count.
+        mov     si,LASTCH
+.a:     test    si,1FFh
+        jnz     .a1
+        mov     al,'.'
+        call    putc
+.a1:    call    chunk
+        mov     ax,5AA5h
+        mov     dx,0FFFFh
+        mov     cx,2
+.b:     mov     [es:di],ax
+        not     ax
+        mov     [es:di+2],ax
+        mov     bx,[es:di]
+        xor     bx,ax                   ; 1 = this bit is right
+        and     dx,bx
+        loop    .b
+        xor     cx,cx
+.c:     shr     dx,1
+        adc     cx,0
+        or      dx,dx
+        jnz     .c
+        cmp     cx,4
+        jb      .no
+        mov     ax,si
+        mov     bx,map
+        call    bit
+        or      [bx],al
+; tag it with its own number. Going down, so the lowest address wins
+        mov     [es:di],si
+        mov     ax,si
+        not     ax
+        mov     [es:di+2],ax
+.no:    dec     si
+        jns     .a
+        xor     si,si
+.v:     mov     ax,si
+        mov     bx,map
+        call    bit
+        test    [bx],al
+        jz      .n
+        mov     ah,al
+        call    chunk
+        cmp     si,[wsch]
+        je      .ws
+        mov     dx,[es:di]
+        mov     cx,[es:di+2]
+        not     cx
+        cmp     cx,dx
+        jne     .own                    ; not a tag: bad memory, but memory
+        cmp     dx,si
+        je      .own
+        xor     dx,si                   ; the same place as a lower chunk
+        or      [mirror],dx
+.clr:   not     ah
+        and     [bx],ah
+        jmp     short .n
+.own:   mov     word [SPOT+4],1234h     ; does it change the workspace?
+        mov     word [es:di+4],4321h
+        cmp     word [SPOT+4],1234h
+        je      .n
+        or      byte [notes],2
+        jmp     .clr
+.ws:    jmp     .clr                    ; never tested as memory
+.n:     inc     si
+        cmp     si,LASTCH+1
+        jne     .v
+; Memory at 0FF000-0FFFFF with nothing below it in that page is not a card but the
+; two sockets of the System Support 1 (U17, U16): show it, don't test or count it
+        mov     bx,map+SS1CH/8
+        mov     al,[bx]
+        and     al,0C0h
+        test    word [bx-1],3FFFh
+        jnz     .card
+        cmp     word [bx-3],0
+        je      .ss1
+.card:  mov     al,0
+.ss1:   mov     [ss1ram],al
+        not     al
+        and     [bx],al
+        ret
+
+; ES:DI = the test spot of chunk SI
+chunk:  mov     dx,si
+        shr     dx,5
+        call    setpage
+        mov     di,si
+        shl     di,11
+        add     di,SPOT
+        ret
+setpage:push    dx                      ; ES = page DX
+        add     dx,PAGE0
+        shl     dx,3
+        mov     es,dx
+        pop     dx
+        ret
+; bit AX of the table at BX: BX = byte address, AL = mask
+bit:    push    cx
+        mov     cl,al
+        and     cl,7
+        shr     ax,3
+        add     bx,ax
+        mov     al,1
+        shl     al,cl
+        pop     cx
+        ret
+
+; ----------------------------------------------------------------------------
+showmap:SAY     13,10,13,10,'Memory map, one character = 2K: + memory, . nothing, P this program, S System Support 1',13,10
+        xor     bp,bp                   ; chunks found
+        xor     si,si                   ; first chunk of the page
+.p:     push    si
+        mov     cx,32
+        xor     dx,dx                   ; DL = kinds of character in this page
+        mov     di,-1                   ; first chunk that isn't empty
+.a:     call    .kind
+        cmp     al,'.'
+        mov     ah,1
+        je      .a2
+        cmp     di,-1
+        jne     .a1
+        mov     di,si
+.a1:    mov     ah,4
+        cmp     al,'+'
+        jne     .a2
+        mov     ah,2
+        inc     bp
+.a2:    or      dl,ah
+        inc     si
+        loop    .a
+        pop     si
+        cmp     dl,1
+        je      .next
+        and     dl,3
+        cmp     dl,3
+        jne     .a3
+        or      byte [notes],1          ; memory and gaps in one page
+.a3:
+        mov     al,' '
+        call    putc
+        mov     ax,si
+        shr     ax,5
+        call    hex2
+        SAY     '0000 '
+        push    si
+        mov     cx,32
+.c:     test    cl,7
+        jnz     .c1
+        mov     al,' '
+        call    putc
+.c1:    call    .kind
+        call    putc
+        inc     si
+        loop    .c
+        mov     si,di
+        call    speed
+        pop     si
+        call    crlf
+.next:  add     si,32
+        cmp     si,2000h
+        jb      .p
+        mov     ax,bp
+        xor     dx,dx
+        shl     ax,1
+        call    dec32
+        SAY     'K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K)',13,10
+        mov     ax,[wsch]
+        cmp     ax,SS1CH
+        jne     .nc
+        SAY     'Program data is in the System Support 1 RAM.',13,10
+        jmp     short .m
+.nc:    SAY     'No good RAM on the System Support 1 at 0FF000, so',13,10
+        SAY     'the 2K marked P on the card gets only a quick test.',13,10
+.m:     test    byte [notes],2
+        jz      .m2
+        SAY     'Something else answers at the P address too and was skipped. System Support 1',13,10
+        SAY     'S1-6 must be OFF, and a RAM 17 must not be in global mode.',13,10
+.m2:    mov     dx,[mirror]
+        or      dx,dx
+        jz      .m5
+        or      byte [notes],1
+        SAY     'Address lines that make no difference:'
+        mov     cx,11
+.m3:    shr     dx,1
+        jnc     .m4
+        SAY     ' A'
+        mov     ax,cx
+        call    decw
+.m4:    inc     cx
+        cmp     cx,24
+        jne     .m3
+        call    crlf
+.m5:    test    byte [notes],1
+        jz      .m6
+        jmp     short gaps
+.m6:    ret
+.kind:  cmp     si,[wsch]               ; character for chunk SI
+        mov     al,'P'
+        je      .k
+        mov     ax,si                   ; the System Support 1 itself?
+        shr     ax,1
+        cmp     ax,SS1CH/2
+        jne     .k1
+        mov     al,40h
+        test    si,1
+        jz      .k2
+        mov     al,80h
+.k2:    test    [ss1ram],al
+        mov     al,'S'
+        jnz     .k
+.k1:
+        push    bx
+        mov     ax,si
+        mov     bx,map
+        call    bit
+        test    [bx],al
+        pop     bx
+        mov     al,'+'
+        jnz     .k
+        mov     al,'.'
+.k:     ret
+
+gaps:   SAY     'INCOMPLETE: the map has gaps or repeats. Missing memory was not tested.',13,10
+        ret
+
+; 8 or 16 bits: does reading 1024 words take longer than 1024 bytes?
+speed:  push    si
+        mov     ax,si
+        shr     ax,5
+        mov     dx,ax
+        call    setpage
+        shl     si,11
+        push    ax
+        push    si
+        call    now
+        mov     dx,bx
+        mov     cx,400h
+        es rep lodsw
+        call    now
+        sub     dx,bx
+        mov     [t1],dx
+        pop     si
+        call    now
+        mov     dx,bx
+        mov     cx,400h
+        es rep lodsb
+        call    now
+        sub     dx,bx
+        mov     [t2],dx
+        mov     ax,[t1]
+        mov     cx,5
+        mul     cx
+        mov     bx,ax
+        mov     ax,[t2]
+        mov     cx,7
+        mul     cx
+        pop     cx                      ; page
+        sub     ax,bx                   ; carry = 8 bits
+        sbb     dx,dx
+        mov     ax,cx
+        mov     bx,wid
+        call    bit
+        or      dx,dx
+        jnz     .eight
+        not     al
+        and     [bx],al
+        SAY     '  16-bit '
+        jmp     short .t
+.eight: or      [bx],al
+        SAY     '   8-bit '
+.t:     mov     ax,[t1]                 ; 0.5 us per 1024 words to 0.01 us
+        mov     cx,50
+        mul     cx
+        add     ax,512
+        adc     dx,0
+        mov     cx,1024
+        div     cx
+        xor     dx,dx
+        mov     cx,100
+        div     cx
+        push    dx
+        call    decw
+        mov     al,'.'
+        call    putc
+        pop     ax
+        mov     cl,10
+        div     cl
+        push    ax
+        call    hex1
+        pop     ax
+        mov     al,ah
+        call    hex1
+        SAY     ' us/word'
+        pop     si
+        ret
+now:    mov     al,0                    ; BX = 8253 counter 0, counts down at 2 MHz
+        out     CLKC,al
+        jmp     $+2
+        in      al,CLK
+        mov     bl,al
+        jmp     $+2
+        in      al,CLK
+        mov     bh,al
+        ret
+
+; ============================================================================
+passes: mov     sp,TOP
+.pass:  inc     word [passn]
+        SAY     13,10,'Pass '
+        mov     ax,[passn]
+        call    decw
+        call    crlf
+        mov     ax,[errs]
+        mov     [perr],ax
+        mov     ax,[errs+2]
+        mov     [perr+2],ax
+        mov     ax,[first]
+        mov     [cur],ax
+        call    nextrun
+        jnc     .run
+        SAY     'No memory to test in this range',13,10
+        jmp     menu
+.run:   call    prange
+        call    mark
+        cmp     byte [only],0
+        jne     .mv
+        mov     al,10h
+        call    test_
+        SAY     ' data'
+        call    tdata
+        mov     al,20h
+        call    test_
+        SAY     ' address'
+        call    taddr
+        mov     al,30h
+        call    test_
+        SAY     ' march'
+        call    tmarch
+        mov     al,40h
+        call    test_
+        SAY     ' bytes'
+        call    tbytes
+.mv:    mov     al,50h
+        call    test_
+        SAY     ' moves'
+        call    tmove
+        cmp     byte [only],0
+        jne     .nx
+        mov     al,60h
+        call    test_
+        call    tcode
+.nx:        call    since
+        call    nextrun
+        jnc     .run
+        cmp     byte [only],0
+        jne     .sum
+        mov     al,70h
+        call    test_
+        SAY     ' All together, held 10 s:'
+        call    mark
+        call    tall
+        call    since
+.sum:   SAY     'Pass '
+        mov     ax,[passn]
+        call    decw
+        mov     ax,[errs]
+        mov     dx,[errs+2]
+        sub     ax,[perr]
+        sbb     dx,[perr+2]
+        call    result
+        mov     ax,[errs]
+        or      ax,[errs+2]
+        jz      .z
+        SAY     'All passes so far'
+        mov     ax,[errs]
+        mov     dx,[errs+2]
+        call    result
+        call    badchips
+.z:     test    byte [notes],1
+        jz      .z1
+        call    gaps
+.z1:    jmp     .pass
+
+mark:   mov     ax,[errs]
+        mov     [rerr],ax
+        mov     ax,[errs+2]
+        mov     [rerr+2],ax
+        ret
+since:  mov     ax,[errs]               ; errors since mark
+        mov     dx,[errs+2]
+        sub     ax,[rerr]
+        sbb     dx,[rerr+2]
+result: mov     cx,ax
+        or      cx,dx
+        jnz     .e
+        SAY     ' OK',13,10
+        ret
+.e:     SAY     ' -- errors: '
+        call    dec32
+        jmp     crlf
+
+; checkpoint number to port 80h, new allowance of error lines, look for a key
+test_:  out     CKPT,al
+        mov     word [lines],4
+kchk:   in      al,USTAT
+        test    al,2
+        jnz     .k
+        ret
+.k:     in      al,UDATA
+        call    crlf
+        jmp     menu
+
+; Next piece of memory in one 64 KB page: page, lo, cnt, ES. CF = no more
+nextrun:mov     si,[cur]
+.f:     cmp     si,[last]
+        ja      .none
+        call    .has
+        jnz     .got
+        inc     si
+        jmp     .f
+.none:  stc
+        ret
+.got:   mov     ax,si
+        shl     ax,11
+        mov     [lo],ax
+        mov     dx,si
+        shr     dx,5
+        mov     [page],dx
+        call    setpage
+        xor     cx,cx
+.l:     add     cx,400h
+        inc     si
+        test    si,31
+        jz      .e
+        cmp     si,[last]
+        ja      .e
+        call    .has
+        jnz     .l
+.e:     mov     [cnt],cx
+        mov     [cur],si
+        clc
+        ret
+.has:   mov     ax,si
+        mov     bx,map
+        call    bit
+        test    [bx],al
+        ret
+
+prange: mov     al,' '
+        call    putc
+        mov     al,[page]
+        call    hex2
+        mov     dx,[lo]
+        call    hex4
+        mov     al,'-'
+        call    putc
+        mov     al,[page]
+        call    hex2
+        mov     dx,[cnt]
+        dec     dx
+        shl     dx,1
+        inc     dx
+        add     dx,[lo]
+        call    hex4
+        mov     al,':'
+        jmp     putc
+
+count:  add     word [errs],1
+        adc     word [errs+2],0
+        ret
+padi:   mov     al,[page]               ; print page and DI
+        call    hex2
+        mov     dx,di
+        jmp     hex4
+
+; ============================================================================
+; An error: ES:DI address (even), AX read, DX wanted. Keeps all registers.
+err:    pusha
+        mov     bp,ax
+        xor     bp,dx                   ; bad bits
+        call    count
+        mov     cx,di
+        shr     cx,11
+        mov     si,[page]
+        shl     si,5
+        or      si,cx                   ; chunk
+        mov     bx,[lastp]
+        cmp     [bx],si
+        je      .have
+        mov     bx,bad
+        mov     cx,[nbad]
+        jcxz    .new
+.s:     cmp     [bx],si
+        je      .have
+        add     bx,4
+        loop    .s
+        cmp     word [nbad],NBAD
+        jne     .new
+        mov     byte [full],1
+        jmp     short .pr
+.new:   inc     word [nbad]
+        mov     [bx],si
+        mov     word [bx+2],0
+.have:  mov     [lastp],bx
+        or      [bx+2],bp
+.pr:    cmp     word [lines],0
+        je      .x
+        dec     word [lines]
+        push    ax
+        push    dx
+        SAY     13,10,'   '
+        call    padi
+        SAY     ' wrote '
+        pop     dx
+        call    hex4
+        SAY     ' read '
+        pop     dx
+        call    hex4
+        SAY     ' again '
+        mov     dx,[es:di]
+        call    hex4
+        cmp     word [lines],0
+        jne     .x
+        SAY     ' ...'
+.x:     popa
+        ret
+
+; ============================================================================
+; Walking one and walking zero in the first word of every chunk
+tdata:  mov     di,[lo]
+        mov     si,[cnt]
+.c:     mov     bx,1
+.b:     mov     dx,bx
+        call    .try
+        not     dx
+        call    .try
+        shl     bx,1
+        jnz     .b
+        add     di,800h
+        sub     si,400h
+        jnz     .c
+        ret
+.try:   mov     [es:di],dx
+        not     dx
+        mov     [es:di+2],dx
+        not     dx
+        mov     ax,[es:di]
+        cmp     ax,dx
+        je      .ok
+        call    err
+.ok:    ret
+
+; March C-: w0, up(r0 w1), up(r1 w0), down(r0 w1), down(r1 w0), r0
+tmarch: mov     si,pats
+.b:     mov     bx,[cs:si]
+        inc     si
+        inc     si
+        call    kchk
+        push    si
+        mov     di,[lo]
+        mov     cx,[cnt]
+        mov     ax,bx
+        rep     stosw
+        mov     dx,bx                   ; DX = is there, BX = write
+        not     bx
+        call    .up
+        xchg    bx,dx
+        call    .up
+        xchg    bx,dx
+        call    .down
+        xchg    bx,dx
+        call    .down
+        mov     dx,bx
+        call    same
+        pop     si
+        cmp     si,patend
+        jne     .b
+        ret
+.up:    mov     di,[lo]
+        mov     cx,[cnt]
+.u:     mov     ax,[es:di]
+        cmp     ax,dx
+        jne     .ue
+.uk:    mov     ax,bx
+        stosw
+        loop    .u
+        ret
+.ue:    call    err
+        jmp     .uk
+.down:  mov     cx,[cnt]
+        mov     di,cx
+        dec     di
+        shl     di,1
+        add     di,[lo]
+.d:     mov     ax,[es:di]
+        cmp     ax,dx
+        jne     .de
+.dk:    mov     [es:di],bx
+        dec     di
+        dec     di
+        loop    .d
+        ret
+.de:    call    err
+        jmp     .dk
+; the whole piece must hold DX, read at full speed
+same:   mov     di,[lo]
+        mov     cx,[cnt]
+        mov     ax,dx
+.s:     repe    scasw
+        je      .r
+        dec     di
+        dec     di
+        mov     ax,[es:di]
+        cmp     ax,dx                   ; right the second time: still an error
+        jne     .e
+        call    soft
+        jmp     short .n
+.e:     call    err
+.n:     mov     ax,dx
+        inc     di
+        inc     di
+        jcxz    .r
+        jmp     .s
+.r:     ret
+; the string compare failed, but the place reads right: count it, blame no chip
+soft:   call    count
+        cmp     word [lines],0
+        je      .x
+        dec     word [lines]
+        push    dx
+        SAY     13,10,'   '
+        call    padi
+        SAY     ' misread once at full speed'
+        pop     dx
+.x:     ret
+
+; AX = test value for address DI: different for every address in the page
+%macro  VALUE 0
+        mov     ax,di
+        xor     ax,bp
+        rol     ax,3
+        xor     al,ah
+%endmacro
+
+; 8-bit writes then 16-bit reads, 16-bit writes then 8-bit reads, and writing one
+; byte must leave its neighbour alone
+tbytes: call    kchk
+        mov     bp,[passn]
+        call    .one
+        call    kchk
+        mov     bp,[passn]
+        not     bp
+.one:   mov     di,[lo]
+        mov     cx,[cnt]
+.w:     VALUE
+        stosb
+        xchg    al,ah
+        stosb
+        loop    .w
+        mov     di,[lo]
+        mov     cx,[cnt]
+.r:     VALUE
+        mov     dx,ax
+        mov     ax,[es:di]
+        cmp     ax,dx
+        jne     .re
+.rk:    not     dx                      ; now invert it as a word
+        mov     [es:di],dx
+        inc     di
+        inc     di
+        loop    .r
+        mov     di,[lo]
+        mov     cx,[cnt]
+.b:     VALUE
+        not     ax
+        mov     dx,ax
+        mov     al,[es:di]
+        mov     ah,[es:di+1]
+        cmp     ax,dx
+        jne     .be
+.bk:    not     dl                      ; even byte only
+        mov     [es:di],dl
+        mov     ax,[es:di]
+        cmp     ax,dx
+        jne     .be2
+.b2:    not     dh                      ; odd byte only
+        mov     [es:di+1],dh
+        mov     ax,[es:di]
+        cmp     ax,dx
+        jne     .be3
+.b3:    inc     di
+        inc     di
+        loop    .b
+        ret
+.re:    call    err
+        jmp     .rk
+.be:    call    err
+        jmp     .bk
+.be2:   call    err
+        jmp     .b2
+.be3:   call    err
+        jmp     .b3
+
+; Block moves: reads and writes back to back at full speed. BX = half the piece.
+;   step 1  first half to the second half, words
+;   step 2  second half to the first, one byte up: every write is two byte writes
+;   step 3  back again: every read is two byte reads
+;   step 4  the first half is written again. Did that change the second half?
+; After each step source and destination are compared at full speed. Where they
+; differ, nothing is written until both have been read again.
+tmove:  call    kchk
+        mov     word [lines],16
+        mov     bp,[passn]
+        ror     bp,4
+        call    .one
+        not     bp
+.one:   mov     bx,[cnt]
+        call    .half
+        call    tall.fill
+        call    .half
+        call    tall.check              ; so that the source of step 1 is right
+        call    .half
+        add     di,bx
+        mov     dl,'1'
+        call    .copy
+        call    .half
+        lea     si,[di+bx]
+        inc     di
+        dec     cx
+        mov     dl,'2'
+        call    .copy
+        call    .half
+        lea     si,[di+1]
+        add     di,bx
+        dec     cx
+        mov     dl,'3'
+        call    .copy
+        call    .half
+        call    tall.fill
+        call    .half
+        add     di,bx
+        mov     dl,'4'
+        jmp     short .c
+.half:  mov     di,[lo]
+        mov     si,di
+        mov     cx,bx
+        shr     cx,1
+        ret
+.copy:  push    si
+        push    di
+        push    cx
+        es rep movsw
+        pop     cx
+        pop     di
+        pop     si
+.c:     es repe cmpsw
+        je      .r
+        pusha
+        dec     si
+        dec     si
+        dec     di
+        dec     di
+        mov     cx,[es:di]              ; first read after the compare
+        mov     bx,[es:si]              ; the source = wanted
+        mov     bp,[es:di]              ; again
+        mov     [es:di],bx              ; repair it for the next step
+        mov     ax,[es:di]
+        cmp     ax,bx
+        je      .s
+        test    di,1
+        jnz     .s
+        xchg    dx,bx                   ; can't be repaired: a bad place
+        call    err
+        jmp     short .x
+.s:     call    count
+        cmp     word [lines],0
+        je      .x
+        dec     word [lines]
+        SAY     13,10,'   step '
+        mov     al,dl
+        call    putc
+        SAY     ' from '
+        xchg    si,di
+        call    padi
+        SAY     ' to '
+        xchg    si,di
+        call    padi
+        SAY     ' wanted '
+        mov     dx,bx
+        call    hex4
+        SAY     ' read '
+        mov     dx,cx
+        call    hex4
+        SAY     ' again '
+        mov     dx,bp
+        call    hex4
+.x:     popa
+        jcxz    .r
+        jmp     .c
+.r:     ret
+
+; Fetch instructions from the memory: fill it with INC and DEC, run it, look at
+; the sum. Only below 1 MB and only if this piece had no errors in this pass.
+tcode:  cmp     word [page],16
+        jae     .r0
+        mov     ax,[errs]
+        cmp     ax,[rerr]
+        jne     .r0
+        SAY     ' code'
+        mov     dx,[cnt]                ; the registers start so that they end at 0
+        sub     dx,3
+        xor     si,si
+        mov     ax,dx
+        mov     bx,484Bh                ; DEC BX, DEC AX
+        call    .one
+        neg     ax
+        mov     bx,4340h                ; INC AX, INC BX
+        call    .one
+        xor     ax,ax
+        mov     si,dx
+        neg     si
+        mov     bx,4F46h                ; INC SI, DEC DI
+        call    .one
+.r0:    ret
+.one:   mov     [t1],ax                 ; start value of AX and BX
+        mov     [t2],si                 ; of SI, and minus DI
+        push    ax
+        mov     di,[lo]
+        mov     cx,dx
+        mov     ax,bx
+        rep     stosw
+        mov     al,0EAh                 ; JMP SCODE:.back
+        stosb
+        mov     ax,.back
+        stosw
+        mov     ax,SCODE
+        stosw
+        mov     ax,[lo]
+        mov     [farp],ax
+        mov     ax,[page]
+        shl     ax,3
+        add     ax,RUN0
+        mov     [farp+2],ax
+        mov     byte [incode],1
+        mov     cx,16
+.l:     mov     ax,[t1]
+        mov     bx,ax
+        mov     si,[t2]
+        mov     di,si
+        neg     di
+        jmp     far [farp]
+.back:  or      ax,bx
+        or      ax,si
+        or      ax,di
+        jnz     .bad
+        loop    .l
+        jmp     short .x
+.bad:   call    count
+        SAY     13,10,'   Code run from this memory gave a wrong result'
+.x:     mov     byte [incode],0
+        pop     ax
+        ret
+
+; Fill all memory with values that depend on the whole address, wait, compare
+tall:   mov     si,.fill
+        call    .each
+        mov     cx,80                   ; about 10 seconds
+.h:     push    cx
+        xor     cx,cx
+        loop    $
+        call    kchk
+        pop     cx
+        loop    .h
+        mov     si,.check
+        call    .each
+        ret
+.each:  mov     ax,[first]
+        mov     [cur],ax
+.e:     push    si
+        call    nextrun
+        pop     si
+        jc      .r
+        call    kchk
+        mov     ax,[page]
+        mov     cx,9D3Bh
+        mul     cx
+        xor     ax,[passn]
+        test    byte [passn],1
+        jz      .s
+        not     ax
+.s:     mov     bp,ax
+        mov     di,[lo]
+        mov     cx,[cnt]
+        push    si
+        call    si
+        pop     si
+        jmp     .e
+.r:     ret
+.fill:  VALUE
+        stosw
+        loop    .fill
+        ret
+.check: VALUE
+        mov     dx,ax
+        mov     ax,[es:di]
+        cmp     ax,dx
+        jne     .bad
+.k:     inc     di
+        inc     di
+        loop    .check
+        ret
+.bad:   call    err
+        jmp     .k
+
+; ============================================================================
+; Terminal, with a stack. All keep the registers except AX.
+putc:   push    ax
+.w:     in      al,USTAT
+        test    al,1
+        jz      .w
+        pop     ax
+        out     UDATA,al
+        ret
+say:    push    bp                      ; the text follows the CALL
+        mov     bp,sp
+        push    ax
+        push    si
+        mov     si,[bp+2]
+.l:     mov     al,[cs:si]
+        inc     si
+        or      al,al
+        jz      .e
+        call    putc
+        jmp     .l
+.e:     mov     [bp+2],si
+        pop     si
+        pop     ax
+        pop     bp
+        ret
+crlf:   mov     al,13
+        call    putc
+        mov     al,10
+        jmp     putc
+hex4:   mov     al,dh                   ; DX
+        call    hex2
+        mov     al,dl
+hex2:   push    ax
+        shr     al,4
+        call    hex1
+        pop     ax
+hex1:   and     al,0Fh
+        add     al,90h
+        daa
+        adc     al,40h
+        daa
+        jmp     putc
+decw:   push    dx                      ; AX
+        xor     dx,dx
+        call    dec32
+        pop     dx
+        ret
+dec32:  push    bx                      ; DX:AX
+        push    cx
+        push    dx
+        push    si
+        xor     cx,cx
+        mov     bx,10
+.d:     mov     si,ax
+        mov     ax,dx
+        xor     dx,dx
+        div     bx
+        xchg    ax,si
+        div     bx                      ; SI:AX = quotient, DX = digit
+        push    dx
+        inc     cx
+        mov     dx,si
+        or      si,ax
+        jnz     .d
+.p:     pop     ax
+        call    hex1
+        loop    .p
+        pop     si
+        pop     dx
+        pop     cx
+        pop     bx
+        ret
+getkey: in      al,USTAT
+        test    al,2
+        jz      getkey
+        in      al,UDATA
+        and     al,7Fh
+        ret
+
+; Terminal without a stack, return to BP
+rhex:   mov     cx,4                    ; a space and DX
+        mov     al,' '
+        jmp     short .o
+.d:     rol     dx,4
+        mov     al,dl
+        and     al,0Fh
+        add     al,90h
+        daa
+        adc     al,40h
+        daa
+.o:     mov     ah,al
+.w:     in      al,USTAT
+        test    al,1
+        jz      .w
+        mov     al,ah
+        out     UDATA,al
+        dec     cx
+        jns     .d
+        jmp     bp
+rputs:  mov     ah,[cs:si]
+        inc     si
+        or      ah,ah
+        jz      .r
+.w:     in      al,USTAT
+        test    al,1
+        jz      .w
+        mov     al,ah
+        out     UDATA,al
+        jmp     rputs
+.r:     jmp     bp
+
+pats:   dw      0,5555h,3333h,0F0Fh,00FFh
+patend:
+pics:   db      11h,50h, 20h,51h, 80h,51h, 1,51h, 0FFh,51h      ; master, slave on IR7
+        db      11h,52h, 28h,53h, 7,53h, 1,53h, 0FFh,53h        ; slave
+gdtp:   dw      gdtend-gdt-1,gdt
+        db      0FFh,0FFh
+idtp:   dw      idtend-idt-1,idt
+        db      0FFh,0FFh
+hello:  db      13,10,'CPU 286 S-100 memory test v18',13,10,0
+mrom1:  db      'EPROM misread. Check the chips and pin 1. Sums',0
+mrom2:  db      'Second half of the EPROMs not readable. Set S1-7 and S1-8 OFF. Sums',0
+mnoram: db      13,10,'No usable RAM found. 000000 wrote 55AA read',0
+hiend:
+        times   0FEEh-($-$$) db 0FFh
+        dw      0                       ; set by build.py
+        jmp     near start              ; FFFFF0h
+        times   1000h-($-$$) db 0FFh
