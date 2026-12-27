@@ -30,12 +30,12 @@ Pass 1 OK
 | | Real hardware | Emulator |
 |---|---|---|
 | v16 and v17, in W27C512s | Work | Work |
-| v18, in W27C512s | Not reported yet | Works |
+| v18, in W27C512s | Works | Works |
 | **v18, in 2764s (this folder)** | **Not tried yet** | Works |
 
 v18 has the same tests as v17, plus details for block move errors and the **B** key. The 2764s hold exactly the same data as the W27C512 version, which is this image repeated 8 times.
 
-Tested on real cards so far: RAM 16 and RAM 22. RAM 17 and RAM 21 have not been reported yet.
+Tested on real cards so far: RAM 16 and RAM 22. On a RAM 22 (revision 198C), v18 reported four block move errors, all in data bit D15. After one 6264 was replaced, it ran a clean pass over all 256K. RAM 17 and RAM 21 have not been reported yet.
 
 ## Files
 
