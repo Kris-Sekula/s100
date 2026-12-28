@@ -7,7 +7,7 @@ A pair of 2764 EPROMs that turns a CompuPro CPU 286 into a memory card tester. I
 - **Output:** a serial terminal on the System Support 1
 
 ```
-CPU 286 S-100 memory test v18
+CPU 286 S-100 memory test v19
 
 Looking for memory................
 
@@ -29,21 +29,24 @@ Pass 1 OK
 
 | | Real hardware | Emulator |
 |---|---|---|
-| v16 and v17, in W27C512s | Work | Work |
-| v18, in W27C512s | Not reported yet | Works |
-| **v18, in 2764s (this folder)** | **Not tried yet** | Works |
-
-v18 has the same tests as v17, plus details for block move errors and the **B** key. The 2764s hold exactly the same data as the W27C512 version, which is this image repeated 8 times.
+| v16, v17 and v18, in W27C512s | Work | Work |
+| **v19, in 2764s (this folder)** | **Works** | Works |
+| v19, in W27C512s | Not reported yet | Works |
 
 Tested on real cards so far: RAM 16 and RAM 22. RAM 17 and RAM 21 have not been reported yet.
+
+**What changed in v19**
+- The block moves (`moves`) now name the suspect chip too. A `?` in the list of bad chips means "only a suspect".
+- The code test now runs at every address, not only below 1 MB.
+- A pass takes a little longer, because of the extra checks after each copy.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `CPU286_U25_EVEN_2764_MEM_v18.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `FB21D773` |
-| `CPU286_U26_ODD_2764_MEM_v18.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `A9B7A612` |
-| `cpu286_mem_test_v18.asm` | Source, for NASM |
+| `CPU286_U25_EVEN_2764_MEM_v19.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `516BABDE` |
+| `CPU286_U26_ODD_2764_MEM_v19.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `9D133298` |
+| `cpu286_mem_test_v19.asm` | Source, for NASM |
 | `build.py` | Builds both images |
 
 The 2764 is the smallest supported EPROM. It has 28 pins, like the sockets, so it fills the socket. Line up the notch of the chip with the notch of the socket. For a larger 28-pin EPROM, repeat the image until the chip is full: twice for a 27128, 8 times for a 27C512 or W27C512.
@@ -95,7 +98,7 @@ The program keeps its own data in the 6116 in U17, at 0FF000, so that every byte
 | S3-1 to S3-4 | OFF | Address xxF000 |
 | S3-5 to S3-8 | ON, OFF, ON, OFF | I/O ports at 50h |
 
-Without that RAM the test still works. It then borrows the first good 2K at the start of a 64K page on a card, and that 2K gets only a quick check.
+Without that RAM the test still works. It then borrows the first good 2K at the start of a 64K page on a card in the first 2 MB, and that 2K gets only a quick check.
 
 ### 4. Memory cards
 
@@ -119,7 +122,7 @@ The test starts by itself about a second after power-on or reset.
 
 - RAM 16, 21 and 22 should show `16-bit`, the RAM 17 `8-bit`.
 - `P` marks the program's own data. `S` shows only if U16 on the System Support 1 also has a 6116.
-- It repeats until you press a key. Expect roughly 20 seconds per 64K for each pass, plus 10 seconds.
+- It repeats until you press a key. Expect roughly 25 seconds per 64K for each pass, plus 10 seconds.
 - For a reliability check, let it run for an hour or more, and also start it once with the machine cold.
 
 **Afterwards set S1-4 on the CPU 286 back ON**, or it will start this test instead of booting.
@@ -146,7 +149,7 @@ Press any key to stop. It can take a second or two.
 | march | 30 | March C-, up and down, with five patterns | Bad cells, cells that disturb each other |
 | bytes | 40 | Mixes 8-bit and 16-bit reads and writes | The byte logic: PAL and data buffers |
 | moves | 50 | Block copies at full bus speed, also to odd addresses | Slow chips, timing |
-| code | 60 | Runs instructions from the card (below 1 MB, if there were no errors so far) | Faults that show only when the CPU fetches code |
+| code | 60 | Runs instructions from the card (if there were no errors so far) | Faults that show only when the CPU fetches code |
 | All together | 70 | Fills all cards, waits 10 seconds, compares | Cards that answer for each other, cells that forget |
 
 ## When there are errors
@@ -160,7 +163,7 @@ Press any key to stop. It can take a second or two.
 After the pass comes the list of bad chips:
 
 ```
-Bad so far (even = D0-D7, odd = D8-D15):
+Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):
  00B000 odd  bit 3  RAM 16: B-ODD   RAM 21: row B1  RAM 22: 0B2
 ```
 
@@ -173,36 +176,70 @@ The program can't tell the three 16-bit cards apart, so it prints the chip for e
 | RAM 21 | Row A0 to B3, then the column of the bit (`BIT 3`). One chip per bit |
 | RAM 22 | Three characters, such as `0B2` |
 
+**How the address gives the chip**
+
+| Card | From the address and the bit |
+|---|---|
+| RAM 16 | Address bits A15 to A12 give the hex digit, the byte gives EVEN or ODD |
+| RAM 17 | Address bits A15 to A11 give the two digits, one 2K chip each |
+| RAM 21 | The byte gives the row letter (A even, B odd), A16 and A15 give the row number, the data bit gives the column |
+| RAM 22 | A17 and A16 give the first digit, the byte gives the letter (A even, B odd), A15 and A14 give the last digit |
+
 - **RAM 16 and RAM 17:** the names follow directly from the manuals.
-- **RAM 21 and RAM 22:** the manuals don't spell out the row order. The program assumes that the rows count up with the address.
-- **RAM 22 revisions:** the names come from the manual for board revision 198A. Revision 198C has different circuits around U3 and U6 (don't swap those chips between the two), and its chip names have not been checked against a schematic.
+- **RAM 22:** the manual doesn't spell out the order, but two faults on real cards fit it. One was a repair at 2B2, the other is the example below.
+- **RAM 21:** the row order is still an assumption.
+- **Card address:** the names are right only if a card starts at a multiple of its own size: RAM 21 at 000000, 020000 and so on, RAM 22 at 000000, 040000 and so on.
+- **RAM 22 revisions:** boards 198A and 198C have different circuits around U3 and U6. Don't swap those chips between the two.
 
 If a new chip doesn't cure it, swap two chips and see if the fault moves.
 
 | What you see | Meaning |
 |---|---|
-| One chip listed | That chip or its socket. Swap it with a neighbor. If the fault moves, it's the chip |
+| One chip listed without `?` | That chip or its socket. Swap it with a neighbor. If the fault moves, it's the chip |
+| Only lines with `?` | One of them, most likely. See *Errors in the block moves* |
 | The same bits bad in every chip | Not the chips: a data buffer, the edge connector or a bus line |
 | All bits bad, many chips | Addressing: address buffers, decoders or the PAL |
 | `Address line A5 has no effect` | That line, from the bus pin to the chips |
 | `Address lines that make no difference: A13` | The same, seen while looking for memory. A16 to A23 together: a RAM 17 in global mode |
 | `INCOMPLETE` and gaps in the map | A group of chips doesn't answer: decoder, or a RAM 17 with blocks switched off (S1-2 to S1-9) |
 | `misread once at full speed` | The value in memory was right, only the fast read went wrong: timing |
-| `step 1 from ... to ...` | See the next section |
+| `step 1 ... to ...` | See *Errors in the block moves* |
 | `Something else answers at the P address too` | System Support 1 S1-6 is ON, or a RAM 17 is in global mode |
 | `No usable RAM found`, repeating | No card answers, and no 6116 on the System Support 1. It keeps trying |
-| `Second half of the EPROMs not readable` | CPU 286 S1-7 and S1-8 must be OFF |
+| `Second half of the EPROMs not readable` | CPU 286 S1-7 and S1-8 must be OFF. If they are, burn or seat the EPROMs again |
 | `EPROM misread` | EPROMs swapped, badly seated or badly programmed, or pin 1 floating |
 | `STOPPED: exception` | The CPU ran into something invalid. If it was running code from the card, suspect the card |
 | It freezes | Note the last word on the screen. Frozen at `code`: suspect code fetches from that card |
 
+### A real example
+
+A 6264 known to be bad was put into position 3A3 of a RAM 22 on purpose. The data, address, march and bytes tests all passed. The block moves found it, and the program named the right chip:
+
+```
+Pass 1
+ 000000-00FFFF: data address march bytes moves code OK
+ 010000-01FFFF: data address march bytes moves code OK
+ 020000-02FFFF: data address march bytes moves code OK
+ 030000-03FFFF: data address march bytes moves
+   step 2 03F7C0=3E35 to 0377C1=3E35 again 3E35 wanted 3E3D
+   step 2 03F7C0=C135 to 0377C1=C135 again C135 wanted C13D -- errors: 2
+ All together, held 10 s: OK
+Pass 1 -- errors: 2
+All passes so far -- errors: 2
+
+Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):
+ 03F000 even bit 3  RAM 16: F-EVEN  RAM 21: row A3  RAM 22: 3A3
+```
+
+The source at 03F7C0 holds 3E35 instead of 3E3D, so bit 3 is wrong, in the even byte. In 03F7C0, A17 and A16 are `11`, so 3. The even byte gives A. A15 and A14 are `11`, so 3. Together: 3A3.
+
 ### Errors in the block moves
 
 ```
-   step 1 from 0137C0 to 01B7C0 wanted BEBC read BEBD again BEBD
+   step 2 03F7C0=3E35 to 0377C1=3E35 again 3E35 wanted 3E3D
 ```
 
-(This example is made up.) The copies run in both directions between the first and the second half of each 64K:
+Each line shows the source with its value, the copy with its value, the copy read once more, and the value both should have. The copies run in both directions between the first and the second half of each 64K:
 
 | Step | Copy | Special |
 |---|---|---|
@@ -211,16 +248,19 @@ If a new chip doesn't cure it, swap two chips and see if the fault moves.
 | 3 | First half to second half again | Every read is split into two single bytes |
 | 4 | No copy. The first half is written again | Finds writes that change a different address |
 
-After every step the source and the copy are compared at full speed. `wanted` is what the source holds. `read` and `again` are two slow reads of the copy, before anything is written again.
+After every step the source and the copy are compared at full speed, and then both are checked slowly against the known pattern. The wrong places are written again and read back. That decides which chip gets the blame:
 
-| `read` and `again` | Meaning |
+| What the program finds | In the `Bad so far` list |
 |---|---|
-| Both wrong, the same | The wrong value is stored. Either the source was misread or the copy was miswritten, so **both chips are suspects** |
-| Both right | The copy was good, and only the fast compare misread one of the two |
-| Different from each other | The place gives a different answer each time |
+| A place is still wrong after it was written again | That chip |
+| The source holds a wrong value | The chip of the source |
+| The copy was right before, and is wrong now (always so in step 4) | The chip of the copy |
+| The copy is wrong straight after the copying, the source is right | Both chips with `?`. Either the source was misread or the copy was miswritten |
+| Both are right again when read slowly | None. Only the fast compare misread, so it's timing or a contact |
 
-- The first two digits of `wanted` and `read` are the odd byte, the last two the even byte. When an address is odd (steps 2 and 3), it is the other way round for that side.
-- These errors are not added to the list of bad chips, because the program can't tell which of the two chips it was.
+- **With two suspects:** a chip that comes back in several pairs is the likelier one. Otherwise swap one of the two with a chip from another place, and see which name the list gives next.
+- A named chip is the best first guess, not proof. A write to a neighbor can also disturb a healthy chip through the supply or the decoder.
+- When an address is odd (steps 2 and 3), the first two digits of its value are the even byte, and the last two the odd byte. The list already takes this into account.
 - Errors only in step 2: byte writes. Only in step 3: byte reads. In steps 1 to 3 alike: more likely a chip or timing in general.
 
 **Is it timing?** Switch off and move the shunt on J3 of the CPU 286 from **A to C**. That gives memory 2 wait states instead of 1. Move it, don't add one, because the shorter setting wins. If the errors stop, the card is too slow by a small margin at the normal setting. Put it back to A afterwards.
@@ -233,4 +273,4 @@ You need [NASM](https://www.nasm.us/) and Python 3.
 python3 build.py
 ```
 
-It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. The program is nearly full: 25 bytes are free in the first half and 36 in the second.
+It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. About 1.4 KB is still free in the first half and 190 bytes in the second.
