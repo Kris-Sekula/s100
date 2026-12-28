@@ -7,7 +7,8 @@ A pair of 2764 EPROMs that turns a CompuPro CPU 286 into a memory card tester. I
 - **Output:** a serial terminal on the System Support 1
 
 ```
-CPU 286 S-100 memory test v19
+CPU 286 S-100 memory test v22
+Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU286_RAM_TEST
 
 Looking for memory................
 
@@ -29,24 +30,25 @@ Pass 1 OK
 
 | | Real hardware | Emulator |
 |---|---|---|
-| v16, v17 and v18, in W27C512s | Work | Work |
-| **v19, in 2764s (this folder)** | **Works** | Works |
-| v19, in W27C512s | Not reported yet | Works |
+| v16 to v19 | Work | Work |
+| v21 | Named the right chip, but left gaps in the memory map (fixed in v22) | Works |
+| **v22 (this folder)** | **Works** | Works |
 
-Tested on real cards so far: RAM 16 and RAM 22. RAM 17 and RAM 21 have not been reported yet.
+Tested on real cards so far: RAM 16, RAM 21 and RAM 22. The RAM 17 has not been reported yet.
 
-**What changed in v19**
-- The block moves (`moves`) now name the suspect chip too. A `?` in the list of bad chips means "only a suspect".
-- The code test now runs at every address, not only below 1 MB.
-- A pass takes a little longer, because of the extra checks after each copy.
+**What changed since v19**
+- **Memory map:** a chip that sometimes reads right and sometimes wrong no longer makes gaps in the map. The program now proves that a place is a repeat by writing at one address and reading at the other.
+- **Block moves:** a good chip that only received wrong data from a bad one is no longer named as certainly bad. It gets a `?`.
+- **List of bad chips:** the certainly bad chips come first, then the suspects with `?`. A suspect line is left out when the same place and bit are already listed as certainly bad.
+- **Title:** the address of this page is shown below it.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `CPU286_U25_EVEN_2764_MEM_v19.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `516BABDE` |
-| `CPU286_U26_ODD_2764_MEM_v19.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `9D133298` |
-| `cpu286_mem_test_v19.asm` | Source, for NASM |
+| `CPU286_U25_EVEN_2764_MEM_v22.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `EE3D9A77` |
+| `CPU286_U26_ODD_2764_MEM_v22.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `81EEEDF2` |
+| `cpu286_mem_test_v22.asm` | Source, for NASM |
 | `build.py` | Builds both images |
 
 The 2764 is the smallest supported EPROM. It has 28 pins, like the sockets, so it fills the socket. Line up the notch of the chip with the notch of the socket. For a larger 28-pin EPROM, repeat the image until the chip is full: twice for a 27128, 8 times for a 27C512 or W27C512.
@@ -186,8 +188,8 @@ The program can't tell the three 16-bit cards apart, so it prints the chip for e
 | RAM 22 | A17 and A16 give the first digit, the byte gives the letter (A even, B odd), A15 and A14 give the last digit |
 
 - **RAM 16 and RAM 17:** the names follow directly from the manuals.
-- **RAM 22:** the manual doesn't spell out the order, but two faults on real cards fit it. One was a repair at 2B2, the other is the example below.
-- **RAM 21:** the row order is still an assumption.
+- **RAM 22:** the manual doesn't spell out the order, but two faults on real cards fit it. One was a repair at 2B2, the other is the 3A3 example below.
+- **RAM 21:** the row order is confirmed on a 190B board: U9 pin 5 goes to B2, U9 pin 12 goes to A3, and a new chip at B2 cured the errors listed there. The schematic in the manual numbers the rows the other way round, so go by the names shown here.
 - **Card address:** the names are right only if a card starts at a multiple of its own size: RAM 21 at 000000, 020000 and so on, RAM 22 at 000000, 040000 and so on.
 - **RAM 22 revisions:** boards 198A and 198C have different circuits around U3 and U6. Don't swap those chips between the two.
 
@@ -197,6 +199,7 @@ If a new chip doesn't cure it, swap two chips and see if the fault moves.
 |---|---|
 | One chip listed without `?` | That chip or its socket. Swap it with a neighbor. If the fault moves, it's the chip |
 | Only lines with `?` | One of them, most likely. See *Errors in the block moves* |
+| Lines with and without `?` | Change the chips without `?` first, then test again. The others are often good chips that were given wrong data |
 | The same bits bad in every chip | Not the chips: a data buffer, the edge connector or a bus line |
 | All bits bad, many chips | Addressing: address buffers, decoders or the PAL |
 | `Address line A5 has no effect` | That line, from the bus pin to the chips |
@@ -211,9 +214,26 @@ If a new chip doesn't cure it, swap two chips and see if the fault moves.
 | `STOPPED: exception` | The CPU ran into something invalid. If it was running code from the card, suspect the card |
 | It freezes | Note the last word on the screen. Frozen at `code`: suspect code fetches from that card |
 
-### A real example
+### Two real examples
 
-A 6264 known to be bad was put into position 3A3 of a RAM 22 on purpose. The data, address, march and bytes tests all passed. The block moves found it, and the program named the right chip:
+**RAM 21, bad chip in row B2, BIT 7.** This is the end of the first v22 pass, with some lines left out:
+
+```
+Pass 1 -- errors: 365234
+
+Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):
+ 010000 odd  bit 7  RAM 16: 0-ODD   RAM 21: row B2  RAM 22: 1B0
+ 011000 odd  bit 7  RAM 16: 1-ODD   RAM 21: row B2  RAM 22: 1B0
+ ...
+ 017000 odd  bit 7  RAM 16: 7-ODD   RAM 21: row B2  RAM 22: 1B1
+?019000 even bit 7  RAM 16: 9-EVEN  RAM 21: row A3  RAM 22: 1A2
+?01B000 even bit 7  RAM 16: B-EVEN  RAM 21: row A3  RAM 22: 1A2
+ ...
+```
+
+There is one line for each 4K, but in the RAM 21 column all the lines without `?` name the same chip: row B2, bit 7. Replacing only that chip cured the card. The chip in row A3 was good. It has a `?` because the block moves copied wrong data into it.
+
+**RAM 22, bad chip in 3A3 (run with v19).** A 6264 known to be bad was put into position 3A3 of a RAM 22 on purpose. The data, address, march and bytes tests all passed. The block moves found it, and the program named the right chip:
 
 ```
 Pass 1
@@ -235,6 +255,8 @@ The source at 03F7C0 holds 3E35 instead of 3E3D, so bit 3 is wrong, in the even 
 
 ### Errors in the block moves
 
+From the RAM 22 example:
+
 ```
    step 2 03F7C0=3E35 to 0377C1=3E35 again 3E35 wanted 3E3D
 ```
@@ -254,8 +276,8 @@ After every step the source and the copy are compared at full speed, and then bo
 |---|---|
 | A place is still wrong after it was written again | That chip |
 | The source holds a wrong value | The chip of the source |
-| The copy was right before, and is wrong now (always so in step 4) | The chip of the copy |
-| The copy is wrong straight after the copying, the source is right | Both chips with `?`. Either the source was misread or the copy was miswritten |
+| The copy is wrong in step 4. It was right at the end of step 3 | The chip of the copy |
+| The copy is wrong in steps 1 to 3, the source reads right | Both chips with `?`. Either the source was misread or the copy was miswritten |
 | Both are right again when read slowly | None. Only the fast compare misread, so it's timing or a contact |
 
 - **With two suspects:** a chip that comes back in several pairs is the likelier one. Otherwise swap one of the two with a chip from another place, and see which name the list gives next.
@@ -273,4 +295,4 @@ You need [NASM](https://www.nasm.us/) and Python 3.
 python3 build.py
 ```
 
-It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. About 1.4 KB is still free in the first half and 190 bytes in the second.
+It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. About 970 bytes are still free in the first half and 420 in the second.

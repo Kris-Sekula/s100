@@ -7,7 +7,7 @@ chip) makes no difference."""
 import os, struct, subprocess, zlib
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
-subprocess.run(["nasm", "-f", "bin", "-o", "tmp.bin", "cpu286_mem_test_v19.asm"], check=True)
+subprocess.run(["nasm", "-f", "bin", "-o", "tmp.bin", "cpu286_mem_test_v22.asm"], check=True)
 with open("tmp.bin", "rb") as f:
     rom = bytearray(f.read())
 os.remove("tmp.bin")
@@ -33,7 +33,7 @@ for start, fix in ((0x0000, 0x0FFE), (0x1000, 0x1FEE)):
 for chip, first in (("U25_EVEN", 0), ("U26_ODD", 1)):
     lo, hi = bytes(rom[first:0x1000:2]), bytes(rom[0x1000 + first::2])
     image = lo + lo + hi + hi
-    name = f"CPU286_{chip}_2764_MEM_v19.BIN"
+    name = f"CPU286_{chip}_2764_MEM_v22.BIN"
     with open(name, "wb") as f:
         f.write(image)
     print(f"{name}  {len(image)} bytes  crc32 {zlib.crc32(image):08X}  sum {sum(image) & 0xFFFF:04X}")
