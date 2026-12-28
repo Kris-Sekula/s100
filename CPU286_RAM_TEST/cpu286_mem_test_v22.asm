@@ -1,5 +1,5 @@
 ; ============================================================================
-; CPU 286 S-100 memory test                                               v19
+; CPU 286 S-100 memory test                                               v22
 ;
 ; Cards: CPU 286 (this program in U25/U26, S1-4, S1-7 and S1-8 OFF), System
 ; Support 1 at I/O 50h, and the memory cards to test: RAM 16, 17, 21, 22 or any
@@ -277,28 +277,16 @@ badchips:
         jne     .b
         ret
 .b:     SAY     13,10,'Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):',13,10
-        mov     si,bad
+        mov     word [t2],0             ; first the bad chips, then the suspects
+.pass:  mov     si,bad
         mov     cx,[nbad]
 .n:     push    cx
         push    si
         mov     di,[si]                 ; chunk
+        mov     ax,di
+        xor     ax,[t2]
+        js      .skip
         mov     dx,[si+2]               ; bits
-        or      di,di                   ; a suspect that is known to be bad already?
-        jns     .new
-        mov     bx,bad
-        mov     cx,[nbad]
-.d:     mov     ax,[bx]
-        xor     ax,8000h
-        cmp     ax,di
-        jne     .d2
-        mov     ax,[bx+2]
-        not     ax
-        test    ax,dx
-        jnz     .d2
-        jmp     .x
-.d2:    add     bx,4
-        loop    .d
-.new:
         mov     ax,di
         and     ah,1Fh                  ; without the suspect bit
         shr     ax,5
@@ -310,6 +298,9 @@ badchips:
 ; 8-bit card: one chip has both bytes
         or      dl,dh
         mov     dh,0
+        mov     word [t1],-1
+        call    .known
+        jz      .skip
         call    .adr
         SAY     '     '
         call    bitnos
@@ -319,7 +310,7 @@ badchips:
         shl     al,3
         call    hex2
         call    crlf
-        jmp     .x
+.skip:  jmp     .x
 ; 16-bit card: join the two chunks of a 4K block
 .w16:   and     di,-2
         mov     bx,bad
@@ -343,7 +334,9 @@ badchips:
         or      dx,[bx+2]
 .q2:    add     bx,4
         jmp     .q
-.pr:    mov     bl,'A'
+.pr:    mov     word [t1],-2
+        call    .known
+        mov     bl,'A'
         or      dl,dl
         jz      .odd
         call    .adr
@@ -361,10 +354,33 @@ badchips:
         add     si,4
         dec     cx
         jnz     .n
+        xor     word [t2],8000h
+        js      .pass
         cmp     byte [full],0
         je      .f
         SAY     ' (list full, there are more)',13,10
 .f:     ret
+; Take the bits out of DX that are in the list as certainly bad for the same place as
+; the suspect DI. [t1] = -1: 8-bit card, -2: 16-bit card, 4K blocks. ZF = none left
+.known: or      di,di
+        jns     .k3
+        mov     bx,bad
+        mov     cx,[nbad]
+.k1:    mov     ax,[bx]
+        xor     ax,8000h
+        and     ax,[t1]
+        cmp     ax,di
+        jne     .k2
+        mov     ax,[bx+2]
+        test    byte [t1],1
+        jz      .k4
+        or      al,ah                   ; one chip has both bytes
+.k4:    not     ax
+        and     dx,ax
+.k2:    add     bx,4
+        loop    .k1
+.k3:    or      dx,dx
+        ret
 .adr:   push    dx
         mov     al,' '
         or      di,di
@@ -475,13 +491,13 @@ taddr:  mov     di,[lo]
         jmp     .l
 .hi:    ret
 
-; Source ES:SI and copy ES:DI are not both right. DL = step, DH = 1 if the full speed
-; compare had found them equal. Who is to blame?
+; Source ES:SI and copy ES:DI are not both right. DL = step. Who is to blame?
 ;   A place that stays wrong after writing it again: that chip.
 ;   A wrong source: that chip, because it was right before this step.
-;   A wrong copy that had been right before (DH = 1, or step 4): that chip.
-;   A wrong copy straight after copying: it was misread there or miswritten here, so
-;   both are suspects.
+;   A wrong copy in step 4: that chip, because it was right at the end of step 3.
+;   A wrong copy in steps 1 to 3: it was misread there or miswritten here, so both are
+;   suspects. That the full speed compare found them equal proves nothing: a bad source
+;   can read wrong at full speed every time and right when read slowly (a RAM 21 did).
 ; Both right now means only the full speed compare went wrong: the chip is unknown.
 judge:  pusha
         call    calc
@@ -514,8 +530,6 @@ judge:  pusha
         or      cx,ax                   ; CX = wrong bits of the copy
         not     bp
         and     cx,bp
-        or      dh,dh
-        jnz     .sure
         cmp     dl,'4'
         je      .sure
         mov     word [sus],8000h
@@ -612,6 +626,185 @@ tcode:  mov     ax,[errs]
 .x:     mov     byte [incode],0
         pop     ax
         ret
+
+; ============================================================================
+; Find the memory. Only the 8 bytes at SPOT in each chunk are written, which the
+; workspace leaves free, so a card that shows up at several addresses can't harm it.
+search: SAY     13,10,'Looking for memory'
+        mov     byte [notes],0
+        mov     word [mirror],0
+        push    ds
+        pop     es
+        mov     di,map
+        mov     cx,512
+        xor     ax,ax
+        rep     stosw
+        mov     di,wid
+        mov     cx,16
+        rep     stosw
+; a bit counts as working if it follows a pattern and its inverse. The second
+; word is written in between, so that charge left on the bus does not count.
+        mov     si,LASTCH
+.a:     test    si,1FFh
+        jnz     .a1
+        mov     al,'.'
+        call    putc
+.a1:    call    chunk
+        mov     ax,5AA5h
+        mov     dx,0FFFFh
+        mov     cx,2
+.b:     mov     [es:di],ax
+        not     ax
+        mov     [es:di+2],ax
+        mov     bx,[es:di]
+        xor     bx,ax                   ; 1 = this bit is right
+        and     dx,bx
+        loop    .b
+        call    few
+        jb      .no
+        mov     ax,si
+        mov     bx,map
+        call    bit
+        or      [bx],al
+; tag it with its own number. Going down, so the lowest address wins
+        mov     [es:di],si
+        mov     ax,si
+        not     ax
+        mov     [es:di+2],ax
+.no:    dec     si
+        jns     .a
+        xor     si,si
+.v:     mov     ax,si
+        mov     bx,map
+        call    bit
+        test    [bx],al
+        jz      .n
+        mov     ah,al
+        call    chunk
+        cmp     si,[wsch]
+        je      .ws
+        mov     dx,[es:di]
+        mov     cx,[es:di+2]
+        not     cx
+        cmp     cx,dx
+        jne     .bits                   ; not a tag
+        cmp     dx,si
+        jae     .bits
+        call    repeat                    ; the tag of a lower chunk. A bad bit can fake
+        jnc     .rep                    ; one, so try it
+.bits:  mov     cx,1                    ; and with bad bits a repeat may not show the
+.b1:    test    si,cx                   ; right tag: try each address line by itself
+        jz      .b2
+        mov     dx,si
+        xor     dx,cx
+        call    repeat
+        jnc     .rep
+.b2:    shl     cx,1
+        cmp     cx,2000h
+        jne     .b1
+        jmp     short .own
+.rep:   xor     dx,si                   ; the same place as a lower chunk
+        or      [mirror],dx
+.clr:   not     ah
+        and     [bx],ah
+        jmp     short .n
+.own:   mov     word [SPOT+4],1234h     ; does it change the workspace?
+        mov     word [es:di+4],4321h
+        cmp     word [SPOT+4],1234h
+        je      .n
+        or      byte [notes],2
+        jmp     .clr
+.ws:    jmp     .clr                    ; never tested as memory
+.n:     inc     si
+        cmp     si,LASTCH+1
+        jne     .v
+; Memory at 0FF000-0FFFFF with nothing below it in that page is not a card but the
+; two sockets of the System Support 1 (U17, U16): show it, don't test or count it
+        mov     bx,map+SS1CH/8
+        mov     al,[bx]
+        and     al,0C0h
+        test    word [bx-1],3FFFh
+        jnz     .card
+        cmp     word [bx-3],0
+        je      .ss1
+.card:  mov     al,0
+.ss1:   mov     [ss1ram],al
+        not     al
+        and     [bx],al
+        ret
+
+; Are the chunks DX and SI the same place? CF = no. At least 4 data bits must follow
+; 16 times: written at SI, read at DX. So bad bits don't matter, stuck or not.
+repeat: pusha
+        mov     [t1],dx
+        mov     word [t2],16
+        mov     bx,5AA5h
+        mov     cx,-1                   ; 1 = this bit has always followed
+.r:     call    .at
+        mov     [es:di+4],bx
+        call    chunk
+        not     bx
+        mov     [es:di+4],bx
+        not     bx
+        mov     [es:di+6],bx            ; so that charge left on the bus does not count
+        call    .at
+        mov     ax,[es:di+4]
+        xor     ax,bx
+        and     cx,ax
+        mov     dx,cx
+        call    few
+        jb      .x
+        not     bx
+        dec     word [t2]
+        jnz     .r
+        clc
+.x:     sbb     bx,bx                   ; keep CF (no POPF in this program)
+        call    chunk                   ; ES back to the page of SI
+        shr     bx,1
+        popa
+        ret
+.at:    push    si
+        mov     si,[t1]
+        call    chunk
+        pop     si
+        ret
+; fewer than 4 bits set in DX? CF = yes
+few:    push    cx
+        xor     cx,cx
+.c:     shr     dx,1
+        adc     cx,0
+        or      dx,dx
+        jnz     .c
+        cmp     cx,4
+        pop     cx
+        ret
+
+; ES:DI = the test spot of chunk SI
+chunk:  mov     dx,si
+        shr     dx,5
+        call    setpage
+        mov     di,si
+        shl     di,11
+        add     di,SPOT
+        ret
+setpage:push    dx                      ; ES = page DX
+        mov     [gdtr+SWIN+4],dl
+        mov     [gdtr+SRUN+4],dl
+        mov     dx,SWIN
+        mov     es,dx
+        pop     dx
+        ret
+; bit AX of the table at BX: BX = byte address, AL = mask
+bit:    push    cx
+        mov     cl,al
+        and     cl,7
+        shr     ax,3
+        add     bx,ax
+        mov     al,1
+        shl     al,cl
+        pop     cx
+        ret
+
 
         times   0FFEh-($-$$) db 0FFh
         dw      0                       ; set by build.py: sum of this half = 0
@@ -792,130 +985,6 @@ wstest: mov     es,dx
         cmp     bx,0FFFEh
         jne     .p
 .no:    jmp     bp
-
-; ============================================================================
-; Find the memory. Only the 8 bytes at SPOT in each chunk are written, which the
-; workspace leaves free, so a card that shows up at several addresses can't harm it.
-search: SAY     13,10,'Looking for memory'
-        mov     byte [notes],0
-        mov     word [mirror],0
-        push    ds
-        pop     es
-        mov     di,map
-        mov     cx,512
-        xor     ax,ax
-        rep     stosw
-        mov     di,wid
-        mov     cx,16
-        rep     stosw
-; a bit counts as working if it follows a pattern and its inverse. The second
-; word is written in between, so that charge left on the bus does not count.
-        mov     si,LASTCH
-.a:     test    si,1FFh
-        jnz     .a1
-        mov     al,'.'
-        call    putc
-.a1:    call    chunk
-        mov     ax,5AA5h
-        mov     dx,0FFFFh
-        mov     cx,2
-.b:     mov     [es:di],ax
-        not     ax
-        mov     [es:di+2],ax
-        mov     bx,[es:di]
-        xor     bx,ax                   ; 1 = this bit is right
-        and     dx,bx
-        loop    .b
-        xor     cx,cx
-.c:     shr     dx,1
-        adc     cx,0
-        or      dx,dx
-        jnz     .c
-        cmp     cx,4
-        jb      .no
-        mov     ax,si
-        mov     bx,map
-        call    bit
-        or      [bx],al
-; tag it with its own number. Going down, so the lowest address wins
-        mov     [es:di],si
-        mov     ax,si
-        not     ax
-        mov     [es:di+2],ax
-.no:    dec     si
-        jns     .a
-        xor     si,si
-.v:     mov     ax,si
-        mov     bx,map
-        call    bit
-        test    [bx],al
-        jz      .n
-        mov     ah,al
-        call    chunk
-        cmp     si,[wsch]
-        je      .ws
-        mov     dx,[es:di]
-        mov     cx,[es:di+2]
-        not     cx
-        cmp     cx,dx
-        jne     .own                    ; not a tag: bad memory, but memory
-        cmp     dx,si
-        je      .own
-        xor     dx,si                   ; the same place as a lower chunk
-        or      [mirror],dx
-.clr:   not     ah
-        and     [bx],ah
-        jmp     short .n
-.own:   mov     word [SPOT+4],1234h     ; does it change the workspace?
-        mov     word [es:di+4],4321h
-        cmp     word [SPOT+4],1234h
-        je      .n
-        or      byte [notes],2
-        jmp     .clr
-.ws:    jmp     .clr                    ; never tested as memory
-.n:     inc     si
-        cmp     si,LASTCH+1
-        jne     .v
-; Memory at 0FF000-0FFFFF with nothing below it in that page is not a card but the
-; two sockets of the System Support 1 (U17, U16): show it, don't test or count it
-        mov     bx,map+SS1CH/8
-        mov     al,[bx]
-        and     al,0C0h
-        test    word [bx-1],3FFFh
-        jnz     .card
-        cmp     word [bx-3],0
-        je      .ss1
-.card:  mov     al,0
-.ss1:   mov     [ss1ram],al
-        not     al
-        and     [bx],al
-        ret
-
-; ES:DI = the test spot of chunk SI
-chunk:  mov     dx,si
-        shr     dx,5
-        call    setpage
-        mov     di,si
-        shl     di,11
-        add     di,SPOT
-        ret
-setpage:push    dx                      ; ES = page DX
-        mov     [gdtr+SWIN+4],dl
-        mov     [gdtr+SRUN+4],dl
-        mov     dx,SWIN
-        mov     es,dx
-        pop     dx
-        ret
-; bit AX of the table at BX: BX = byte address, AL = mask
-bit:    push    cx
-        mov     cl,al
-        and     cl,7
-        shr     ax,3
-        add     bx,ax
-        mov     al,1
-        shl     al,cl
-        pop     cx
-        ret
 
 ; ----------------------------------------------------------------------------
 showmap:SAY     13,10,13,10,'Memory map, one character = 2K: + memory, . nothing, P this program, S System Support 1',13,10
@@ -1603,7 +1672,6 @@ tmove:  call    kchk
 .c2:    pop     cx
         pop     di
         pop     si
-        inc     dh                      ; from here on: the copy was right before
 .a:     call    calc
         cmp     ax,[es:si]
         jne     .j
@@ -1797,7 +1865,8 @@ gdtp:   dw      gdtend-gdt-1,gdt
         db      0FFh,0FFh
 idtp:   dw      idtend-idt-1,idt
         db      0FFh,0FFh
-hello:  db      13,10,'CPU 286 S-100 memory test v19',13,10,0
+hello:  db      13,10,13,10,'CPU 286 S-100 memory test v22',13,10
+        db      'Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU286_RAM_TEST',13,10,0
 mrom1:  db      'EPROM misread. Check the chips and pin 1. Sums',0
 mrom2:  db      'Second half of the EPROMs not readable. Set S1-7 and S1-8 OFF. Sums',0
 mnoram: db      13,10,'No usable RAM found. 000000 wrote 55AA read',0
