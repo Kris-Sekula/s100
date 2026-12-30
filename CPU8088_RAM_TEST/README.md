@@ -26,7 +26,7 @@ A boot disk that turns a CompuPro CPU 8085/88 into a memory card tester. It need
 
 ## Status
 
-Version 5 works on real hardware. It passed two good RAM 21s and found a known bad chip. Version 6 adds the failing addresses to the bad chip list, and that part has only been checked in simulation so far. The other cards haven't been tried with the 8088 yet, see the [CPU 286 version](../CPU286_RAM_TEST) for what was tested there.
+Version 6 works on real hardware. It finds a known bad chip in a RAM 21, and lists its addresses and its name. Two good RAM 21s passed with an earlier version. The other cards haven't been tried with the 8088 yet, see the [CPU 286 version](../CPU286_RAM_TEST) for what was tested there.
 
 ## Files
 
