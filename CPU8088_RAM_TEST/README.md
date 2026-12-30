@@ -26,14 +26,14 @@ A boot disk that turns a CompuPro CPU 8085/88 into a memory card tester. It need
 
 ## Status
 
-Version 5 works on real hardware. It passed two good RAM 21s and found a known bad chip. The other cards haven't been tried with the 8088 yet, see the [CPU 286 version](../CPU286_RAM_TEST) for what was tested there.
+Version 5 works on real hardware. It passed two good RAM 21s and found a known bad chip. Version 6 adds the failing addresses to the bad chip list, and that part has only been checked in simulation so far. The other cards haven't been tried with the 8088 yet, see the [CPU 286 version](../CPU286_RAM_TEST) for what was tested there.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `S100_MEM88_v5.img` | The boot disk. 625920 bytes, CRC32 `92038F3A` |
-| `s100_mem88_v5.asm` | Source of the test for the 8088, for NASM |
+| `S100_MEM88_v6.img` | The boot disk. 625920 bytes, CRC32 `35E8FFBF` |
+| `s100_mem88_v6.asm` | Source of the test for the 8088, for NASM |
 | `build.py` | The 8085 loader, and the program that builds the disk image |
 
 ## Setting up
@@ -129,21 +129,18 @@ The test repeats until you press a key. A pass takes about 20 seconds per 64K, p
 
 ## When there are errors
 
-This is the end of a pass with a known bad chip in row B3, BIT 7 of the second RAM 21:
+At the end of a pass you get a list of the bad chips. If the test doesn't know your card, it lists the addresses:
 
 ```
 Bad chips so far (? = only a suspect):
- 038000-03FFFF odd, bit 7
-?030000-037FFF even, bit 7
-?030000-037FFF odd, bit 7
-For the names of the chips stop, press T and choose your card.
+ 021800-021FFF odd, bit 0  (errors at 021D6D-021D6D)
 ```
 
-- **The line without `?` is the bad chip.** Change it first, then test again.
-- **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
-- `even` is the byte at even addresses, `odd` the byte at odd addresses.
+- **The range at the start** is made of 2K pieces, because that is the smallest chip on the CompuPro cards.
+- **`errors at`** gives the lowest and the highest address that failed. If your card has smaller chips, such as 1K, use these addresses to find the chip. Here it is the one at 021C00 to 021FFF.
+- `even` is the byte at even addresses, `odd` the byte at odd addresses. On an 8-bit card both are in the same chip.
 
-**For the names of the chips,** stop the test with any key, press **T** and choose your card, for example 3 for a RAM 21. The same list then reads:
+**For the names of the chips on a CompuPro card,** stop the test with any key, press **T** and choose your card, for example 3 for a RAM 21. This is a RAM 21 with a known bad chip in row B3, BIT 7:
 
 ```
 Bad chips so far (? = only a suspect):
@@ -151,6 +148,11 @@ Bad chips so far (? = only a suspect):
 ?RAM 21: row A2, bit 7  (030000-037FFF even)
 ?RAM 21: row B2, bit 7  (030000-037FFF odd)
 ```
+
+- **The line without `?` is the bad chip.** Change it first, then test again.
+- **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
+
+For other makes, choose **7** (generic) to get the list of addresses.
 
 The program can't always tell the card by itself, because two cards next to each other look like one big card.
 

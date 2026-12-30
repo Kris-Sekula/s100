@@ -1,5 +1,5 @@
 ; ============================================================================
-; S-100 memory test for the 8088 of a CompuPro CPU 8085/88                 v5
+; S-100 memory test for the 8088 of a CompuPro CPU 8085/88                 v6
 ; Made from the CPU 286 memory test v25.
 ;
 ; Cards: CPU 8085/88, DISK 1A, System Support 1 at I/O 50h, 64 KB of good RAM at
@@ -35,11 +35,13 @@ SS1CH   equ     0FF000h/800h
 LASTCH  equ     100000h/800h-1
 SPOT    equ     7F8h                    ; the 8 bytes of a chunk used by the search
 NBAD    equ     128
+BSIZE   equ     12                      ; bytes per entry of the bad list
 
 ; --- workspace, 2 KB --------------------------------------------------------
         absolute 0
-map     resb    1024                    ; one bit per chunk: memory found
-bad     resw    2*NBAD                  ; chunk number, bad data bits
+map     resb    (LASTCH+1)/8            ; one bit per chunk: memory found
+bad     resb    BSIZE*NBAD              ; chunk number, bad data bits, then the lowest and
+                                        ; highest bad word, for the even and the odd byte
 nbad    resw    1
 full    resb    1                       ; bad list is full
 notes   resb    1                       ; 1 = gaps or repeats, 2 = workspace answers twice
@@ -76,6 +78,7 @@ seed    resw    1
 t1      resw    1
 t2      resw    1
 farp    resw    2
+WEND:
 TOP     equ     SPOT
 
 %macro  SAY 1+
@@ -246,7 +249,10 @@ menu:   mov     sp,TOP
         pop     bx
         cmp     ax,bx
         jb      .r1
-        mov     [first],bx
+        cmp     ax,LASTCH               ; the map ends there
+        jbe     .r2
+        mov     ax,LASTCH
+.r2:    mov     [first],bx
         mov     [last],ax
         call    crlf
         jmp     .m
@@ -328,7 +334,8 @@ getadr: xor     bx,bx
 ; ============================================================================
 ; The bad list, one line per chip, named as printed on the CompuPro boards. An entry
 ; is 2K, a chip can be more. The card type comes from key T or from the size of the
-; block of memory; if that says nothing, only the addresses and bits are listed.
+; block of memory; if that says nothing, only the addresses and bits are listed, with
+; the lowest and highest bad address, because the chips may be smaller than 2K.
         HOLE
 badchips:
         cmp     word [nbad],0
@@ -379,7 +386,7 @@ badchips:
         and     ax,[mask]
         cmp     ax,di
         je      .x                      ; printed already
-        add     bx,4
+        add     bx,BSIZE
         jmp     .p
 .first: xor     dx,dx                   ; all bad bits of this chip
         xor     bp,bp                   ; and those listed the other way
@@ -394,7 +401,7 @@ badchips:
         cmp     ax,di
         jne     .q2
         or      bp,[bx+2]
-.q2:    add     bx,4
+.q2:    add     bx,BSIZE
         loop    .q
         mov     ax,bp
         cmp     byte [ty],4
@@ -423,7 +430,7 @@ badchips:
         call    .lane
 .x:     pop     si
         pop     cx
-        add     si,4
+        add     si,BSIZE
         dec     cx
         jnz     .n
         inc     byte [ty]
@@ -483,9 +490,38 @@ badchips:
         call    putc
         mov     dl,dh
         call    bitnos
-        call    crlf
+        SAY     '  (errors at '
+        mov     dx,si                   ; the lowest in the first piece
+        mov     bp,4
+        call    .gerr
+        mov     al,'-'
+        call    putc
+        lea     dx,[di-1]               ; the highest in the last
+        mov     bp,6
+        call    .gerr
+        SAY     ')',13,10
 .g9:    popa
         ret
+; print the bad address of chunk DX, byte BL. BP = 4 for the lowest, 6 for the highest
+.gerr:  push    bx
+        xor     cx,cx
+        cmp     bl,'A'
+        je      .i
+        add     bp,4
+        inc     cx
+.i:     mov     bx,bad
+.j:     cmp     [bx],dx                 ; it is in the list
+        je      .k
+        add     bx,BSIZE
+        jmp     .j
+.k:     add     bx,bp
+        mov     ax,dx
+        shr     ax,5
+        call    hex2
+        mov     dx,[bx]
+        or      dx,cx
+        pop     bx
+        jmp     hex4
 .gadr0: mov     cx,7FFh                 ; the last address of chunk DX
         jmp     short .ga
 .gadr:  xor     cx,cx                   ; the first
@@ -510,7 +546,7 @@ badchips:
         cmp     ax,di
         jne     .h2
         mov     bp,[si+2]
-.h2:    add     si,4
+.h2:    add     si,BSIZE
         loop    .h
         mov     ax,bp
         or      di,di
@@ -854,7 +890,7 @@ search: SAY     13,10,'Looking for memory'
         push    ds
         pop     es
         mov     di,map
-        mov     cx,512
+        mov     cx,(LASTCH+1)/16
         xor     ax,ax
         rep     stosw
 ; a bit counts as working if it follows a pattern and its inverse. The second
@@ -1461,6 +1497,7 @@ prange: mov     al,' '
 record: or      bp,bp
         jz      .r
         pusha
+        mov     dx,di
         shr     di,11
         mov     si,[page]
         shl     si,5
@@ -1474,7 +1511,7 @@ record: or      bp,bp
         jcxz    .new
 .s:     cmp     [bx],si
         je      .have
-        add     bx,4
+        add     bx,BSIZE
         loop    .s
         cmp     word [nbad],NBAD
         jne     .new
@@ -1482,9 +1519,32 @@ record: or      bp,bp
         jmp     short .x
 .new:   inc     word [nbad]
         mov     [bx],si
-        mov     word [bx+2],0
+        xor     ax,ax
+        mov     [bx+2],ax
+        mov     [bx+6],ax
+        mov     [bx+10],ax
+        dec     ax
+        mov     [bx+4],ax
+        mov     [bx+8],ax
 .have:  mov     [lastp],bx
         or      [bx+2],bp
+        mov     ax,bp
+        or      al,al
+        jz      .odd
+        cmp     dx,[bx+4]
+        jae     .e1
+        mov     [bx+4],dx
+.e1:    cmp     dx,[bx+6]
+        jbe     .odd
+        mov     [bx+6],dx
+.odd:   or      ah,ah
+        jz      .x
+        cmp     dx,[bx+8]
+        jae     .o1
+        mov     [bx+8],dx
+.o1:    cmp     dx,[bx+10]
+        jbe     .x
+        mov     [bx+10],dx
 .x:     popa
 .r:     ret
 ; the same for bits CX of a word at DI that may start at an odd address: its low
@@ -1904,7 +1964,7 @@ typeof: push    bx
         pop     bx
         ret
 ; is there 16-bit memory in page BX? NZ = yes
-.mem:   cmp     bx,255
+.mem:   cmp     bx,LASTCH/32
         ja      .m0
         push    bx
         shl     bx,2
@@ -1995,6 +2055,7 @@ getkey: in      al,USTAT
         ret
 
 ; Terminal without a stack, return to BP
+        HOLE
 rhex:   mov     cx,4                    ; a space and DX
         mov     al,' '
         jmp     short .o
@@ -2030,8 +2091,7 @@ pats:   dw      0,5555h,3333h,0F0Fh,00FFh
 patend:
 pics:   db      11h,50h, 20h,51h, 80h,51h, 1,51h, 0FFh,51h      ; master, slave on IR7
         db      11h,52h, 28h,53h, 7,53h, 1,53h, 0FFh,53h        ; slave
-        HOLE
-hello:  db      13,10,13,10,'S-100 memory test for the 8088, v5',13,10
+hello:  db      13,10,13,10,'S-100 memory test for the 8088, v6',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100',13,10,0
 mload:  db      13,10,'The program is damaged: bad load or bad RAM at 001000-003FFF. Sum',0
 mnoram: db      13,10,'No good RAM at 000800-000FFF, wrong at',0
