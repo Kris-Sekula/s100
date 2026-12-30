@@ -13,7 +13,7 @@ A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs 
 
 ## Status
 
-**Version 1 has only run in an emulator so far, not on a real CPU 86/87.** The emulator started from the real DISK 1A boot EPROM (291B). It booted, passed good cards, and found the faults that were put into the simulated cards.
+**Version 2 has only run in an emulator so far, not on a real CPU 86/87.** The emulator started from the real DISK 1A boot EPROM (291B). It booted, passed good cards, and found the faults that were put into the simulated cards.
 
 ## What it needs, and what it can't do
 
@@ -31,9 +31,9 @@ A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs 
 
 | File | What it is |
 |---|---|
-| `S100_MEM86_v1.img` | The boot disk. 625920 bytes, CRC32 `046BF8E8` |
-| `loader_v1.asm` | Source of the boot loader on track 0, for NASM |
-| `s100_mem86_v1.asm` | Source of the test, for NASM |
+| `S100_MEM86_v2.img` | The boot disk. 625920 bytes, CRC32 `0824E9D7` |
+| `loader_v2.asm` | Source of the boot loader on track 0, for NASM |
+| `s100_mem86_v2.asm` | Source of the test, for NASM |
 | `build.py` | Builds the disk image |
 
 ## Setting up
@@ -97,12 +97,13 @@ A card that ignores A16 to A23 can't share the bus with the good card. Test it w
 Switch on, or press reset, with the disk in the drive. This is a run in the emulator with two RAM 21s and the System Support 1 memory on:
 
 ```
-CPU 86/87 boot disk v1: loading the memory test
+CPU 86/87 boot disk v2: loading the memory test
 
-CPU 86/87 S-100 memory test v1
+CPU 86/87 S-100 memory test v2
 Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU8086_RAM_TEST
 
-Looking for memory................
+Looking for memory, one dot = 64K:   ................
+Checking for repeats, one dot = 64K: ................
 
 Memory map, one character = 2K: + memory, . nothing, P this program, S System Support 1
  000000  PPPPPPPP ++++++++ ++++++++ ++++++++  16-bit 2.63 us/word
@@ -130,27 +131,47 @@ Pass 1 OK
 - **The time per word** should be near 2.6 us for a 16-bit card with a 5 MHz CPU (15 MHz crystal), and near 1.6 us at 8 MHz. An 8-bit card is slower.
 - `S` means that memory answers only in the last 4K of that 64K, which is where the System Support 1 has its RAM. It is shown but not tested.
 
-The test repeats until you press a key. The keys and the tests are the same as in the [CPU 286 version](../CPU286_RAM_TEST#keys).
+The test repeats until you press a key or a pass has errors. After a pass with errors it stops at the menu, because there is nothing more to learn until the card is fixed. **G** goes on anyway. The keys and the tests are the same as in the [CPU 286 version](../CPU286_RAM_TEST#keys).
 
 ## When there are errors
 
-At the end of a pass you get a list of the bad chips. If the test can't tell which card it is, it lists the addresses. Then stop with any key, press **T** and choose your card to get the names of the chips. This is an emulated RAM 21 with a weak chip, before and after pressing T and 3:
+After a pass with errors you get a list of the bad chips. This is an emulated RAM 21 with a bad chip:
 
 ```
 Bad chips so far (? = only a suspect):
- 03A800-03BFFF odd, bit 4  (errors at 03AE2D-03BF8D)
-?032800-032FFF even, bit 4  (errors at 032B56-032B56)
-For the names of the chips stop, press T and choose your card.
-```
-```
-Bad chips so far (? = only a suspect):
- RAM 21: row B3, bit 4  (038000-03FFFF odd)
-?RAM 21: row A2, bit 4  (030000-037FFF even)
+ RAM 21: row B3, bit 7  (038000-03FFFF odd)
+Card type taken from the memory size. Other card or a RAM 23? Stop and press T.
 ```
 
-- **The line without `?` is the bad chip.** Change it first, then test again.
+- **A line without `?` is a bad chip.** Change those first, then test again.
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
+- **If the test can't tell which card it is,** it lists only data bits and addresses. Press **T** and choose your card to get the names of the chips.
 - **Every 8-bit card is taken for a RAM 17.** For other makes, press T and choose **7** (generic).
+
+### Other makes of card
+
+With T and 7, the test asks for the size of a RAM chip: 1K, 2K, 4K, 8K or unknown. That is the number of addresses in one chip, for example 1 for a 2102, 2 for a 6116, 4 for a TMS4044 and 8 for a 6264. Then each bad chip has its own line. This is an emulated 8-bit card with two bad 4K x 1 chips:
+
+```
+Bad chips so far (? = only a suspect):
+ 4K chip at 018000-018FFF, bit 1
+ 4K chip at 019000-019FFF, bit 6
+```
+
+If you choose 0 (unknown), each line is one data bit, with the 2K pieces where it is bad:
+
+```
+Bad chips so far (? = only a suspect):
+ bit 1: 018000-018FFF  (errors at 018000-018FFF)
+ bit 6: 019000-019FFF  (errors at 019000-019FFF)
+```
+
+- `errors at` gives the lowest and the highest address that failed.
+- On a 16-bit card the line also says `even` (D0 to D7) or `odd` (D8 to D15). The chip then spans twice as many addresses, because every second one belongs to the other byte.
+- A chip with several data bits can take several lines with the same addresses.
+- To try another size, press T and 7 again. The errors found so far are kept.
+
+### More help
 
 How to find the chip on the board, and what the other messages mean, is explained in the [CPU 286 readme](../CPU286_RAM_TEST#when-there-are-errors). What it says about EPROMs and the CPU 286 switches doesn't apply here.
 
