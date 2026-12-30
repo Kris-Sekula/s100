@@ -1,5 +1,5 @@
 ; ============================================================================
-; CPU 286 S-100 memory test                                               v27
+; CPU 286 S-100 memory test                                               v28
 ;
 ; Cards: CPU 286 (this program in U25/U26, S1-4, S1-7 and S1-8 OFF), System
 ; Support 1 at I/O 50h, and the memory cards to test: RAM 16, 17, 21, 22, 23 or any
@@ -55,7 +55,8 @@ bad     resb    ENT*NBAD                ; key: chunk number, + 4000h for the odd
 wid     resb    32                      ; one bit per page: 8-bit card
 nbad    resw    1
 full    resb    1                       ; bad list is full
-notes   resb    1                       ; 1 = gaps or repeats, 2 = workspace answers twice
+notes   resb    1                       ; 1 = gaps or repeats, 2 = a card answers at the
+                                        ; workspace too, 4 = the workspace is on that card
 only    resb    1                       ; 1 = only the block moves
 incode  resb    1                       ; running code from RAM
         alignb  2
@@ -63,6 +64,7 @@ ss1ram  resb    1                       ; bits 6 and 7: SS1 chips found at 0FF00
         alignb  2
 mirror  resw    1                       ; chunk address bits without effect
 wsch    resw    1                       ; chunk that holds the workspace
+twin    resw    1                       ; chunk that answers there too, or -1
 first   resw    1                       ; range to test, in chunks
 last    resw    1
 cur     resw    1
@@ -95,6 +97,7 @@ t2      resw    1
 farp    resw    2
 TOP     equ     SPOT
 
+; In these texts 10 is a new line (CR LF), and # prints "RAM "
 %macro  SAY 1+
         call    say
         db      %1,0
@@ -173,8 +176,8 @@ menu:   mov     sp,TOP
         cld
         mov     byte [incode],0
         call    badchips
-.m:     SAY     13,10,'G = go, B = block moves only, R = range, T = type of card',13,10
-        SAY     'C = clear errors, M = map again, L = loop on an address',13,10,'> '
+.m:     SAY     10,'G = go, B = block moves only, R = range, T = type of card',10
+        SAY     'C = clear errors, M = map again, L = loop on an address',10,'> '
         call    getkey
         push    ax
         call    putc
@@ -196,7 +199,7 @@ menu:   mov     sp,TOP
         cmp     al,'M'
         jne     .m
         jmp     mapit
-.t:     SAY     '1 = RAM 16, 2 = RAM 17, 3 = RAM 21, 4 = RAM 22, 5 = RAM 23 64K, 6 = RAM 23 128K,',13,10
+.t:     SAY     '1 = #16, 2 = #17, 3 = #21, 4 = #22, 5 = #23 64K, 6 = #23 128K,',10
         SAY     '7 = generic, 0 = go by the size: '
         call    getkey
         push    ax
@@ -218,7 +221,7 @@ menu:   mov     sp,TOP
 .r:     SAY     'First address (hex): '
         call    getadr
         push    ax
-        SAY     13,10,'Last address (hex): '
+        SAY     10,'Last address (hex): '
         call    getadr
         pop     bx
         cmp     ax,bx
@@ -227,7 +230,7 @@ menu:   mov     sp,TOP
         mov     [last],ax
         call    crlf
         jmp     .m
-.r1:    SAY     13,10,'The last address is lower than the first',13,10
+.r1:    SAY     10,'The last address is lower than the first',10
         jmp     .m
 ; write 5555, read, write AAAA, read; OUT 80h is the scope trigger
 .l:     SAY     'Address (hex): '
@@ -237,7 +240,7 @@ menu:   mov     sp,TOP
         cmp     ax,[wsch]
         je      .lw
         call    setpage
-        SAY     13,10,'Writing 5555 and AAAA, trigger = OUT 80h. Any key stops.',13,10
+        SAY     10,'Writing 5555 and AAAA, trigger = OUT 80h. Any key stops.',10
         xor     dx,dx                   ; bits that ever read wrong
 .ll:    mov     al,0A0h
         out     CKPT,al
@@ -259,7 +262,7 @@ menu:   mov     sp,TOP
         call    hex4
         call    crlf
         jmp     .m
-.lw:    SAY     13,10,'The program uses that 2K itself',13,10
+.lw:    SAY     10,'The program uses that 2K itself',10
         jmp     .m
 
 ; read a hex address: AX = chunk, BX = offset, DX = page
@@ -307,7 +310,7 @@ badchips:
         jne     .b
         ret
 .b:     pusha
-        SAY     13,10,'Bad chips so far (? = only a suspect):',13,10
+        SAY     10,'Bad chips so far (? = only a suspect):',10
         mov     byte [guess],0
         mov     word [t2],0             ; first the bad chips, then the suspects
 .pass:  mov     byte [ty],1
@@ -411,14 +414,14 @@ badchips:
         js      .pass
         cmp     byte [full],0
         je      .f
-        SAY     ' (list full, there are more)',13,10
+        SAY     ' (list full, there are more)',10
 .f:     test    byte [guess],2
         jz      .f1
-        SAY     'For the names of the chips stop, press T and choose your card.',13,10
+        SAY     'For the names of the chips stop, press T and choose your card.',10
         jmp     short .f2
 .f1:    test    byte [guess],1
         jz      .f2
-        SAY     'Card type taken from the memory size. Other card or a RAM 23? Stop and press T.',13,10
+        SAY     'Card type taken from the memory size. Other card or a #23? Stop and press T.',10
 .f2:    popa
         ret
 ; Generic card: no chip names, one line for each range of bad 2K pieces in a row.
@@ -600,7 +603,7 @@ badchips:
         jns     .sure
         mov     al,'?'
 .sure:  call    putc
-        SAY     'RAM '
+        SAY     '#'
         cmp     byte [ty],6
         jae     .r23
         cmp     byte [ty],2
@@ -743,7 +746,7 @@ taddr:  mov     di,[lo]
         cmp     word [es:si],3C96h
         jne     .l
         push    cx
-        SAY     13,10,'   Address line A'
+        SAY     10,'   Address line A'
         xor     ax,ax
 .n:     shr     cx,1
         jz      .p
@@ -814,7 +817,7 @@ judge:  pusha
         je      .x
         dec     word [lines]
         push    dx
-        SAY     13,10,'   step '
+        SAY     10,'   step '
         pop     ax
         call    putc
         mov     al,' '
@@ -893,7 +896,7 @@ tcode:  mov     ax,[errs]
         loop    .l
         jmp     short .x
 .bad:   call    count
-        SAY     13,10,'   Code run from this memory gave a wrong result'
+        SAY     10,'   Code run from this memory gave a wrong result'
 .x:     mov     byte [incode],0
         pop     ax
         ret
@@ -901,9 +904,10 @@ tcode:  mov     ax,[errs]
 ; ============================================================================
 ; Find the memory. Only the 8 bytes at SPOT in each chunk are written, which the
 ; workspace leaves free, so a card that shows up at several addresses can't harm it.
-search: SAY     13,10,'Looking for memory'
+search: SAY     10,'Looking for memory, one dot = 1 MB:   '
         mov     byte [notes],0
         mov     word [mirror],0
+        mov     word [twin],-1
         push    ds
         pop     es
         mov     di,map
@@ -944,8 +948,13 @@ search: SAY     13,10,'Looking for memory'
         mov     [es:di+2],ax
 .no:    dec     si
         jns     .a
+        SAY     10,'Checking for repeats, one dot = 1 MB: '
         xor     si,si
-.v:     mov     ax,si
+.v:     test    si,1FFh
+        jnz     .v1
+        mov     al,'.'
+        call    putc
+.v1:    mov     ax,si
         mov     bx,map
         call    bit
         test    [bx],al
@@ -979,11 +988,28 @@ search: SAY     13,10,'Looking for memory'
 .clr:   not     ah
         and     [bx],ah
         jmp     short .n
-.own:   mov     word [SPOT+4],1234h     ; does it change the workspace?
-        mov     word [es:di+4],4321h
-        cmp     word [SPOT+4],1234h
-        je      .n
-        or      byte [notes],2
+.own:   push    si                      ; does it share the address of the workspace? Try
+        mov     si,[wsch]               ; both ways, because if a card and the System
+        call    chunk                   ; Support 1 both answer at one of the two places,
+        pop     dx                      ; reads there are a mix
+        push    dx
+        call    repeat
+        pop     si
+        sbb     cx,cx                   ; 0 = written there, it shows here
+        call    chunk
+        mov     dx,[wsch]
+        call    repeat
+        sbb     dx,dx                   ; 0 = written here, it shows there
+        test    cx,dx
+        jnz     .n
+        cmp     word [twin],-1          ; keep the lowest
+        jne     .clr
+        mov     [twin],si
+        mov     al,4                    ; both: the same RAM
+        or      cx,dx
+        jz      .t
+        mov     al,2
+.t:     or      [notes],al
         jmp     .clr
 .ws:    jmp     .clr                    ; never tested as memory
 .n:     inc     si
@@ -1004,50 +1030,17 @@ search: SAY     13,10,'Looking for memory'
         and     [bx],al
         ret
 
-; Are the chunks DX and SI the same place? CF = no. At least 4 data bits must follow
-; 16 times: written at SI, read at DX. So bad bits don't matter, stuck or not.
-repeat: pusha
-        mov     [t1],dx
-        mov     word [t2],16
-        mov     bx,5AA5h
-        mov     cx,-1                   ; 1 = this bit has always followed
-.r:     call    .at
-        mov     [es:di+4],bx
-        call    chunk
-        not     bx
-        mov     [es:di+4],bx
-        not     bx
-        mov     [es:di+6],bx            ; so that charge left on the bus does not count
-        call    .at
-        mov     ax,[es:di+4]
-        xor     ax,bx
-        and     cx,ax
-        mov     dx,cx
-        call    few
-        jb      .x
-        not     bx
-        dec     word [t2]
-        jnz     .r
-        clc
-.x:     sbb     bx,bx                   ; keep CF (no POPF in this program)
-        call    chunk                   ; ES back to the page of SI
-        shr     bx,1
-        popa
-        ret
-.at:    push    si
-        mov     si,[t1]
-        call    chunk
-        pop     si
-        ret
 ; fewer than 4 bits set in DX? CF = yes
-few:    push    cx
-        xor     cx,cx
-.c:     shr     dx,1
-        adc     cx,0
-        or      dx,dx
-        jnz     .c
-        cmp     cx,4
+few:    push    ax
+        push    cx
+        mov     cx,3
+.c:     mov     ax,dx                   ; clear the lowest 1, three times
+        dec     ax
+        and     dx,ax
+        loop    .c
+        cmp     dx,1
         pop     cx
+        pop     ax
         ret
 
 ; ES:DI = the test spot of chunk SI
@@ -1227,7 +1220,7 @@ start:  cli
 mapit:  mov     sp,TOP
         call    search
         call    showmap
-        SAY     13,10,'Testing. Any key stops and shows the menu.',13,10
+        SAY     10,'Testing. Any key stops and shows the menu.',10
         jmp     passes
 
 ; sum of 4 KB of EPROM at SI into BX, return to BP
@@ -1262,7 +1255,7 @@ wstest: mov     es,dx
 .no:    jmp     bp
 
 ; ----------------------------------------------------------------------------
-showmap:SAY     13,10,13,10,'Memory map, one character = 2K: + memory, . nothing, P this program, S System Support 1',13,10
+showmap:SAY     10,10,'Memory map, one character = 2K: + memory, . nothing, P this program, S System Support 1',10
         xor     bp,bp                   ; chunks found
         xor     si,si                   ; first chunk of the page
 .p:     push    si
@@ -1319,18 +1312,25 @@ showmap:SAY     13,10,13,10,'Memory map, one character = 2K: + memory, . nothing
         xor     dx,dx
         shl     ax,1
         call    dec32
-        SAY     'K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K, RAM 23: 64K or 128K)',13,10
+        SAY     'K to test (#16, 17: 64K each, #21: 128K, #22: 256K, #23: 64K or 128K)',10
         mov     ax,[wsch]
         cmp     ax,SS1CH
         jne     .nc
-        SAY     'Program data is in the System Support 1 RAM.',13,10
+        test    byte [notes],4
+        jnz     .same
+        SAY     'Program data is in the System Support 1 RAM.',10
         jmp     short .m
-.nc:    SAY     'No good RAM on the System Support 1 at 0FF000, so',13,10
-        SAY     'the 2K marked P on the card gets only a quick test.',13,10
+.same:  SAY     'Program data is at 0FF000, the same #as '
+        call    .twin
+        jmp     short .q
+.nc:    SAY     'Program data is on the card, at P'
+.q:     SAY     '. These 2K get only a quick test.',10
 .m:     test    byte [notes],2
         jz      .m2
-        SAY     'Something else answers at the P address too and was skipped. System Support 1',13,10
-        SAY     'S1-6 must be OFF, and a RAM 17 must not be in global mode.',13,10
+        SAY     'The #at '
+        call    .twin
+        SAY     ' answers there too, so these 2K were skipped. To test them,',10
+        SAY     'set the card to 000000, #17 not global, SS1 S1-6 OFF.',10
 .m2:    mov     dx,[mirror]
         or      dx,dx
         jz      .m5
@@ -1350,8 +1350,16 @@ showmap:SAY     13,10,13,10,'Memory map, one character = 2K: + memory, . nothing
         jz      .m6
         jmp     short gaps
 .m6:    ret
+.twin:  mov     ax,[twin]
+        shr     ax,5
+        call    hex2
+        mov     dx,[twin]
+        shl     dx,11
+        jmp     hex4
 .kind:  cmp     si,[wsch]               ; character for chunk SI
         mov     al,'P'
+        je      .k
+        cmp     si,[twin]
         je      .k
         mov     ax,si                   ; the System Support 1 itself?
         shr     ax,1
@@ -1376,7 +1384,7 @@ showmap:SAY     13,10,13,10,'Memory map, one character = 2K: + memory, . nothing
         mov     al,'.'
 .k:     ret
 
-gaps:   SAY     'INCOMPLETE: the map has gaps or repeats. Missing memory was not tested.',13,10
+gaps:   SAY     'INCOMPLETE: the map has gaps or repeats. Missing memory was not tested.',10
         ret
 
 ; 8 or 16 bits: does reading 1024 words take longer than 1024 bytes?
@@ -1464,7 +1472,7 @@ now:    mov     al,0                    ; BX = 8253 counter 0, counts down at 2 
 ; ============================================================================
 passes: mov     sp,TOP
 .pass:  inc     word [passn]
-        SAY     13,10,'Pass '
+        SAY     10,'Pass '
         mov     ax,[passn]
         call    decw
         call    crlf
@@ -1476,7 +1484,7 @@ passes: mov     sp,TOP
         mov     [cur],ax
         call    nextrun
         jnc     .run
-        SAY     'No memory to test in this range',13,10
+        SAY     'No memory to test in this range',10
         jmp     menu
 .run:   call    prange
         call    mark
@@ -1526,6 +1534,7 @@ passes: mov     sp,TOP
         sub     ax,[perr]
         sbb     dx,[perr+2]
         call    result
+        push    cx                      ; 0 = no errors in this pass
         mov     ax,[errs]
         or      ax,[errs+2]
         jz      .z
@@ -1533,11 +1542,17 @@ passes: mov     sp,TOP
         mov     ax,[errs]
         mov     dx,[errs+2]
         call    result
-        call    badchips
-.z:     test    byte [notes],1
+.z:     pop     cx
+        test    byte [notes],1
         jz      .z1
         call    gaps
-.z1:    jmp     .pass
+.z1:    jcxz    .z2
+        SAY     'Stopped, because this pass had errors.',10
+        jmp     menu                    ; it prints the list of bad chips
+.z2:    cmp     word [nbad],0
+        je      .z3
+        call    badchips
+.z3:    jmp     .pass
 
 mark:   mov     ax,[errs]
         mov     [rerr],ax
@@ -1551,7 +1566,7 @@ since:  mov     ax,[errs]               ; errors since mark
 result: mov     cx,ax
         or      cx,dx
         jnz     .e
-        SAY     ' OK',13,10
+        SAY     ' OK',10
         ret
 .e:     SAY     ' -- errors: '
         call    dec32
@@ -1698,6 +1713,9 @@ blame:  pusha
         ret
 count:  add     word [errs],1
         adc     word [errs+2],0
+        push    ax                      ; many errors take time: look for a key at each
+        call    kchk
+        pop     ax
         ret
 padi:   mov     al,[page]               ; print page and DI
         call    hex2
@@ -1709,14 +1727,14 @@ padi:   mov     al,[page]               ; print page and DI
 err:    pusha
         mov     bp,ax
         xor     bp,dx                   ; bad bits
-        call    count
         call    record
+        call    count
 .pr:    cmp     word [lines],0
         je      .x
         dec     word [lines]
         push    ax
         push    dx
-        SAY     13,10,'   '
+        SAY     10,'   '
         call    padi
         SAY     ' wrote '
         pop     dx
@@ -1836,7 +1854,7 @@ soft:   call    count
         je      .x
         dec     word [lines]
         push    dx
-        SAY     13,10,'   '
+        SAY     10,'   '
         call    padi
         SAY     ' misread once at full speed'
         pop     dx
@@ -1962,7 +1980,8 @@ tmove:  call    kchk
         pop     cx
         pop     di
         pop     si
-.c:     push    si
+.c:     call    kchk
+        push    si
         push    di
         push    cx
 .c1:    db      0F3h,26h             ; es repe, as bytes: assemblers order them differently
@@ -2138,7 +2157,16 @@ say:    push    bp                      ; the text follows the CALL
         inc     si
         or      al,al
         jz      .e
-        call    putc
+        cmp     al,10
+        jne     .n
+        call    crlf
+        jmp     .l
+.n:     cmp     al,'#'
+        jne     .p
+        call    say
+        db      'RAM ',0
+        jmp     .l
+.p:     call    putc
         jmp     .l
 .e:     mov     [bp+2],si
         pop     si
@@ -2240,12 +2268,57 @@ gdtp:   dw      gdtend-gdt-1,gdt
         db      0FFh,0FFh
 idtp:   dw      idtend-idt-1,idt
         db      0FFh,0FFh
-hello:  db      13,10,13,10,'CPU 286 S-100 memory test v27',13,10
+hello:  db      13,10,13,10,'CPU 286 S-100 memory test v28',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU286_RAM_TEST',13,10,0
 mrom1:  db      'EPROM misread. Check the chips and pin 1. Sums',0
 mrom2:  db      'Second half of the EPROMs not readable. Set S1-7 and S1-8 OFF. Sums',0
 mnoram: db      13,10,'No usable RAM found. 000000 wrote 55AA read',0
 hiend:
+
+; Are the chunks DX and SI the same place? CF = no. At least 4 data bits must follow
+; 16 times: written at SI, read at DX. So bad bits don't matter, stuck or not.
+; ES:DI = the spot of SI, as set by "chunk". The spot of DX is reached through the
+; descriptor SRUN, made writable meanwhile, so the loop needs no variables. A card that
+; ignores A16-A23 needs this up to 8000 times.
+repeat: pusha
+        push    ds
+        mov     ax,dx
+        shr     ax,5
+        mov     [gdtr+SRUN+4],al
+        mov     byte [gdtr+SRUN+5],93h  ; data
+        shl     dx,11
+        add     dx,SPOT+4
+        mov     bx,dx
+        mov     ax,SRUN
+        mov     ds,ax
+        mov     ax,5AA5h
+        mov     cx,-1                   ; 1 = this bit has always followed
+        mov     si,16
+.r:     mov     [bx],ax
+        not     ax
+        mov     [es:di+4],ax
+        not     ax
+        mov     [es:di+6],ax            ; so that charge left on the bus does not count
+        mov     dx,[bx]
+        xor     dx,ax
+        and     cx,dx
+        mov     dx,cx
+        call    few
+        jb      .x
+        not     ax
+        dec     si
+        jnz     .r
+        clc
+.x:     sbb     bx,bx                   ; keep CF (no POPF in this program)
+        pop     ds
+        mov     byte [gdtr+SRUN+5],9Bh  ; code again, for the page of SI
+        mov     al,[gdtr+SWIN+4]
+        mov     [gdtr+SRUN+4],al
+        shr     bx,1
+        popa
+        ret
+
+
         times   0FEEh-($-$$) db 0FFh
         dw      0                       ; set by build.py
         jmp     near start              ; FFFFF0h
