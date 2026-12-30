@@ -2,12 +2,12 @@
 
 A pair of 2764 EPROMs that turns a CompuPro CPU 286 into a memory card tester. It needs no disk and no operating system. It finds the memory cards, tests every byte in a loop, and names the bad chip as it is printed on the board.
 
-- **Cards:** CompuPro RAM 16, RAM 17, RAM 21 and RAM 22. Other static memory works too, but without the chip names.
+- **Cards:** CompuPro RAM 16, RAM 17, RAM 21, RAM 22 and RAM 23. For any other static memory card, it lists the bad addresses and data bits instead of the chip names.
 - **Range:** up to FF7FFF, because the program runs in the 80286's protected mode
 - **Output:** a serial terminal on the System Support 1
 
 ```
-CPU 286 S-100 memory test v22
+CPU 286 S-100 memory test v25
 Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU286_RAM_TEST
 
 Looking for memory................
@@ -15,7 +15,7 @@ Looking for memory................
 Memory map, one character = 2K: + memory, . nothing, P this program, S System Support 1
  000000  ++++++++ ++++++++ ++++++++ ++++++++  16-bit 0.86 us/word
  0F0000  ........ ........ ........ ......P.   8-bit 1.70 us/word
-64K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K)
+64K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K, RAM 23: 64K or 128K)
 Program data is in the System Support 1 RAM.
 
 Testing. Any key stops and shows the menu.
@@ -30,25 +30,29 @@ Pass 1 OK
 
 | | Real hardware | Emulator |
 |---|---|---|
-| v16 to v19 | Work | Work |
-| v21 | Named the right chip, but left gaps in the memory map (fixed in v22) | Works |
-| **v22 (this folder)** | **Works** | Works |
+| v16 to v19, v22 | Work | Work |
+| **v25 (this folder)** | **Works**, tested with a RAM 21 | Works |
 
-Tested on real cards so far: RAM 16, RAM 21 and RAM 22. The RAM 17 has not been reported yet.
+| Card | Tested on real hardware |
+|---|---|
+| RAM 16, RAM 21, RAM 22 | Yes |
+| RAM 17 | Not reported yet |
+| RAM 23 | No, only in the emulator. The chip names are unconfirmed |
+| Generic list, for other cards | No, only in the emulator |
 
-**What changed since v19**
-- **Memory map:** a chip that sometimes reads right and sometimes wrong no longer makes gaps in the map. The program now proves that a place is a repeat by writing at one address and reading at the other.
-- **Block moves:** a good chip that only received wrong data from a bad one is no longer named as certainly bad. It gets a `?`.
-- **List of bad chips:** the certainly bad chips come first, then the suspects with `?`. A suspect line is left out when the same place and bit are already listed as certainly bad.
-- **Title:** the address of this page is shown below it.
+**What changed since v22**
+- **One line per bad chip:** the list shows each chip once, with the name for one card. Before, one bad RAM 21 chip took 8 lines, each with the names for three cards.
+- **Card type:** the program takes it from the memory size. The new key **T** lets you choose it yourself.
+- **RAM 23:** supported, with 64K or 128K.
+- **Generic:** for any other card, a list of bad addresses and data bits.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `CPU286_U25_EVEN_2764_MEM_v22.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `EE3D9A77` |
-| `CPU286_U26_ODD_2764_MEM_v22.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `81EEEDF2` |
-| `cpu286_mem_test_v22.asm` | Source, for NASM |
+| `CPU286_U25_EVEN_2764_MEM_v25.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `9D058A51` |
+| `CPU286_U26_ODD_2764_MEM_v25.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `EBD21CBF` |
+| `cpu286_mem_test_v25.asm` | Source, for NASM |
 | `build.py` | Builds both images |
 
 The 2764 is the smallest supported EPROM. It has 28 pins, like the sockets, so it fills the socket. Line up the notch of the chip with the notch of the socket. For a larger 28-pin EPROM, repeat the image until the chip is full: twice for a 27128, 8 times for a 27C512 or W27C512.
@@ -100,18 +104,20 @@ The program keeps its own data in the 6116 in U17, at 0FF000, so that every byte
 | S3-1 to S3-4 | OFF | Address xxF000 |
 | S3-5 to S3-8 | ON, OFF, ON, OFF | I/O ports at 50h |
 
-Without that RAM the test still works. It then borrows the first good 2K at the start of a 64K page on a card in the first 2 MB, and that 2K gets only a quick check.
+Without that RAM the test still works. It then borrows the first good 2K at the start of a 64K page on a card in the first 2 MB, and that 2K gets only a quick check. To use a card on purpose, set S1-5 ON.
 
 ### 4. Memory cards
 
 Test one card at a time first, then all together. Leave the DISK 1A out for the first run.
 
-| Card | Size | Alone, at 000000 | All four together |
+| Card | Size | Alone, at 000000 | RAM 16, 17, 21 and 22 together |
 |---|---|---|---|
 | RAM 16 | 64K | S1 all ON | 000000: S1 all ON |
 | RAM 17 | 64K | S1: 1 OFF, 2 to 10 ON. S2: 1 OFF, 2 to 10 ON. **U5 fitted** | 010000: the same, but S2-9 OFF |
 | RAM 21 | 128K | S1-1 to S1-7 ON | 020000: the same, but S1-7 OFF |
 | RAM 22 | 256K | S1-2 to S1-7 ON | 040000: the same, but S1-7 OFF |
+| RAM 23, 128K | 128K | S1-1 to S1-7 ON, J1 set for 128K | |
+| RAM 23, 64K | 64K | S1-1 to S1-8 ON, J1 set for 64K | |
 
 - Other addresses work too. Keep 0F0000 to 0FFFFF free, because the System Support 1 RAM is there.
 - RAM 17: S1-1 and S1-10 must never both be ON or both be OFF.
@@ -122,7 +128,7 @@ The test starts by itself about a second after power-on or reset.
 
 **Compare the size with your cards first.** Memory that doesn't answer at all can't be tested. If a card comes up short, that is a fault even if the pass says OK. When there are gaps or repeats in the map, the program says `INCOMPLETE` after every pass.
 
-- RAM 16, 21 and 22 should show `16-bit`, the RAM 17 `8-bit`.
+- RAM 16, 21, 22 and 23 should show `16-bit`, the RAM 17 `8-bit`.
 - `P` marks the program's own data. `S` shows only if U16 on the System Support 1 also has a 6116.
 - It repeats until you press a key. Expect roughly 25 seconds per 64K for each pass, plus 10 seconds.
 - For a reliability check, let it run for an hour or more, and also start it once with the machine cold.
@@ -140,6 +146,7 @@ Press any key to stop. It can take a second or two.
 | R | Test only a range. Type the first and last address in hex, Enter after each |
 | C | Clear the errors |
 | M | Look for memory again |
+| T | Choose the type of card: RAM 16, 17, 21, 22, 23, generic, or go by the size |
 | L | Write and read one address without end, for a scope or logic probe. Trigger on a write to port 80h |
 
 ## What each test does
@@ -162,14 +169,55 @@ Press any key to stop. It can take a second or two.
 
 `again` is the same place read once more. If it is right the second time, the memory held the right value and the read went wrong: timing, a buffer or a contact. Only the first four errors of each test are shown (up to 16 for `moves`), but all are counted.
 
-After the pass comes the list of bad chips:
+After the pass comes the list of bad chips, one line for each:
 
 ```
-Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):
- 00B000 odd  bit 3  RAM 16: B-ODD   RAM 21: row B1  RAM 22: 0B2
+Bad chips so far (? = only a suspect):
+ RAM 21: row B2, bit 7  (010000-017FFF odd)
+?RAM 21: row A3, bit 7  (018000-01FFFF even)
+Card type taken from the memory size. Other card or a RAM 23? Stop and press T.
 ```
 
-The program can't tell the three 16-bit cards apart, so it prints the chip for each. **Read the one for your card.**
+The addresses in brackets are everything that chip holds, not only the bad places. `even` is D0 to D7, `odd` is D8 to D15.
+
+### Check the card type
+
+The program can't see which 16-bit card is in, so it goes by the size of each block of memory:
+
+| Block of 16-bit memory | Taken for |
+|---|---|
+| 64K | RAM 16 |
+| 128K, starting at a multiple of 128K | RAM 21 |
+| 256K, starting at a multiple of 256K | RAM 22 |
+| Anything else | Unknown. The chips are listed for the RAM 16, 21 and 22. Read the lines for yours |
+
+The RAM 17 is recognized by its 8-bit transfers.
+
+To choose the card yourself, stop the test with any key and press **T**. Then press one more key, without Enter:
+
+```
+1 = RAM 16, 2 = RAM 17, 3 = RAM 21, 4 = RAM 22, 5 = RAM 23 64K, 6 = RAM 23 128K,
+7 = generic, 0 = go by the size:
+```
+
+The list comes back at once in the new form, and `G` goes on with the test. The errors found so far are kept. The choice stays until the next reset. You need it for:
+
+- **A RAM 23,** always. It has the same size as a RAM 16 or a RAM 21.
+- **Two RAM 16s next to each other.** They look like a RAM 21.
+- **Two RAM 21s next to each other.** They can look like a RAM 22.
+
+With 1 and 3 to 6, a RAM 17 in the same machine keeps its own names. With 2 and 7, the choice counts for all memory.
+
+**Generic** lists each run of bad memory on one line, in steps of 2K:
+
+```
+Bad chips so far (? = only a suspect):
+ 00C000-013FFF odd, bit 0 6
+```
+
+Here the bad chip is on data lines D8 and D14 (`odd` is D8 to D15), at those addresses. The card's manual tells you which chip that is. An 8-bit card has no even and odd.
+
+### Find the chip on the board
 
 | Card | How the chip is marked on the board |
 |---|---|
@@ -177,6 +225,7 @@ The program can't tell the three 16-bit cards apart, so it prints the chip for e
 | RAM 17 | Two digits, such as `28` |
 | RAM 21 | Row A0 to B3, then the column of the bit (`BIT 3`). One chip per bit |
 | RAM 22 | Three characters, such as `0B2` |
+| RAM 23 | Three characters, such as `B21`, as in the manual's component layout |
 
 **How the address gives the chip**
 
@@ -186,11 +235,13 @@ The program can't tell the three 16-bit cards apart, so it prints the chip for e
 | RAM 17 | Address bits A15 to A11 give the two digits, one 2K chip each |
 | RAM 21 | The byte gives the row letter (A even, B odd), A16 and A15 give the row number, the data bit gives the column |
 | RAM 22 | A17 and A16 give the first digit, the byte gives the letter (A even, B odd), A15 and A14 give the last digit |
+| RAM 23 | The byte gives the letter (A even, B odd), A16 and A15 give the first digit (only A15 on the 64K version), A14 gives the last digit |
 
 - **RAM 16 and RAM 17:** the names follow directly from the manuals.
 - **RAM 22:** the manual doesn't spell out the order, but two faults on real cards fit it. One was a repair at 2B2, the other is the 3A3 example below.
 - **RAM 21:** the row order is confirmed on a 190B board: U9 pin 5 goes to B2, U9 pin 12 goes to A3, and a new chip at B2 cured the errors listed there. The schematic in the manual numbers the rows the other way round, so go by the names shown here.
-- **Card address:** the names are right only if a card starts at a multiple of its own size: RAM 21 at 000000, 020000 and so on, RAM 22 at 000000, 040000 and so on.
+- **RAM 23: unconfirmed.** The letter and the last digit follow from the manual's schematic. The first digit comes out of a PAL (U7) whose contents the manual doesn't show, so its order is an assumption. Go by the name at the chip itself, because the `COL 0` and `COL 1` headings in the manual's layout are the other way round.
+- **Card address:** the names are right only if a card starts at a multiple of its own size: RAM 21 at 000000, 020000 and so on, RAM 22 at 000000, 040000 and so on, and a 128K RAM 23 like the RAM 21.
 - **RAM 22 revisions:** boards 198A and 198C have different circuits around U3 and U6. Don't swap those chips between the two.
 
 If a new chip doesn't cure it, swap two chips and see if the fault moves.
@@ -212,26 +263,37 @@ If a new chip doesn't cure it, swap two chips and see if the fault moves.
 | `Second half of the EPROMs not readable` | CPU 286 S1-7 and S1-8 must be OFF. If they are, burn or seat the EPROMs again |
 | `EPROM misread` | EPROMs swapped, badly seated or badly programmed, or pin 1 floating |
 | `STOPPED: exception` | The CPU ran into something invalid. If it was running code from the card, suspect the card |
+| The run turns to nonsense: impossible addresses, or the menu again and again | Possibly the System Support 1 RAM. See *If the run turns to nonsense* |
 | It freezes | Note the last word on the screen. Frozen at `code`: suspect code fetches from that card |
+
+### If the run turns to nonsense
+
+This was seen on one machine with a bad chip on a RAM 21. The program's data in the System Support 1 RAM seems to have been overwritten by writes that were meant for the memory card. The cause is not proven.
+
+Set S1-5 on the System Support 1 to **ON**. That turns its RAM off, and the program then keeps its data on the memory card. On that machine the test ran normally afterwards and named the bad chip.
 
 ### Two real examples
 
-**RAM 21, bad chip in row B2, BIT 7.** This is the end of the first v22 pass, with some lines left out:
+**RAM 21, bad chip in row B2, BIT 7.** This is the end of the first v25 pass. The System Support 1 RAM was off, so the program borrowed 2K of the card:
 
 ```
-Pass 1 -- errors: 365234
+Pass 1 -- errors: 291320
+All passes so far -- errors: 291320
 
-Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):
- 010000 odd  bit 7  RAM 16: 0-ODD   RAM 21: row B2  RAM 22: 1B0
- 011000 odd  bit 7  RAM 16: 1-ODD   RAM 21: row B2  RAM 22: 1B0
- ...
- 017000 odd  bit 7  RAM 16: 7-ODD   RAM 21: row B2  RAM 22: 1B1
-?019000 even bit 7  RAM 16: 9-EVEN  RAM 21: row A3  RAM 22: 1A2
-?01B000 even bit 7  RAM 16: B-EVEN  RAM 21: row A3  RAM 22: 1A2
- ...
+Bad chips so far (? = only a suspect):
+ RAM 21: row B2, bit 7  (010000-017FFF odd)
+?RAM 21: row A3, bit 7  (018000-01FFFF even)
+?RAM 21: row B3, bit 7  (018000-01FFFF odd)
+Card type taken from the memory size. Other card or a RAM 23? Stop and press T.
 ```
 
-There is one line for each 4K, but in the RAM 21 column all the lines without `?` name the same chip: row B2, bit 7. Replacing only that chip cured the card. The chip in row A3 was good. It has a `?` because the block moves copied wrong data into it.
+B2 is the chip to change. Replacing only that chip had already cured this fault in an earlier test. The two lines with `?` are most likely side effects, because the block moves copy data between B2 and those chips.
+
+The fault comes and goes. Most errors read wrong the first time and right the second, so a quick check could miss a chip like this:
+
+```
+   010000 wrote 0001 read 8001 again 0001
+```
 
 **RAM 22, bad chip in 3A3 (run with v19).** A 6264 known to be bad was put into position 3A3 of a RAM 22 on purpose. The data, address, march and bytes tests all passed. The block moves found it, and the program named the right chip:
 
@@ -246,9 +308,6 @@ Pass 1
  All together, held 10 s: OK
 Pass 1 -- errors: 2
 All passes so far -- errors: 2
-
-Bad so far (even = D0-D7, odd = D8-D15, ? = only a suspect):
- 03F000 even bit 3  RAM 16: F-EVEN  RAM 21: row A3  RAM 22: 3A3
 ```
 
 The source at 03F7C0 holds 3E35 instead of 3E3D, so bit 3 is wrong, in the even byte. In 03F7C0, A17 and A16 are `11`, so 3. The even byte gives A. A15 and A14 are `11`, so 3. Together: 3A3.
@@ -272,7 +331,7 @@ Each line shows the source with its value, the copy with its value, the copy rea
 
 After every step the source and the copy are compared at full speed, and then both are checked slowly against the known pattern. The wrong places are written again and read back. That decides which chip gets the blame:
 
-| What the program finds | In the `Bad so far` list |
+| What the program finds | In the `Bad chips so far` list |
 |---|---|
 | A place is still wrong after it was written again | That chip |
 | The source holds a wrong value | The chip of the source |
@@ -295,4 +354,4 @@ You need [NASM](https://www.nasm.us/) and Python 3.
 python3 build.py
 ```
 
-It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. About 970 bytes are still free in the first half and 420 in the second.
+It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. About 160 bytes are still free in the first half and 260 in the second.
