@@ -143,10 +143,13 @@ For the names of the chips stop, press T and choose your card.
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
 - `even` is the byte at even addresses, `odd` the byte at odd addresses.
 
-**For the names of the chips,** stop the test with any key, press **T** and choose your card, for example 3 for a RAM 21. The first line then reads:
+**For the names of the chips,** stop the test with any key, press **T** and choose your card, for example 3 for a RAM 21. The same list then reads:
 
 ```
+Bad chips so far (? = only a suspect):
  RAM 21: row B3, bit 7  (038000-03FFFF odd)
+?RAM 21: row A2, bit 7  (030000-037FFF even)
+?RAM 21: row B2, bit 7  (030000-037FFF odd)
 ```
 
 The program can't always tell the card by itself, because two cards next to each other look like one big card.

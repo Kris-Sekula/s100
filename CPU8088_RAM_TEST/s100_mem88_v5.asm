@@ -1250,7 +1250,8 @@ speed:  push    si
         call    now
         mov     dx,bx
         mov     cx,400h
-        es rep lodsw
+        db      26h                     ; ES:, as a byte: NASM versions
+        rep     lodsw                   ; differ in the order of prefixes
         call    now
         sub     dx,bx
         mov     [t1],dx
@@ -1763,14 +1764,16 @@ tmove:  call    kchk
 .copy:  push    si
         push    di
         push    cx
-        es rep movsw
+        db      26h                     ; ES:
+        rep     movsw
         pop     cx
         pop     di
         pop     si
 .c:     push    si
         push    di
         push    cx
-.c1:    es repe cmpsw
+.c1:    db      26h                     ; ES:
+        repe    cmpsw
         je      .c2
         sub     si,2
         sub     di,2
