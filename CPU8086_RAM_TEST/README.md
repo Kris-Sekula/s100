@@ -13,7 +13,13 @@ A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs 
 
 ## Status
 
-**Version 2 has only run in an emulator so far, not on a real CPU 86/87.** The emulator started from the real DISK 1A boot EPROM (291B). It booted, passed good cards, and found the faults that were put into the simulated cards.
+**Version 2 works on a real CPU 86/87** (15 MHz crystal, so 5 MHz, no 8087), started from a DISK 1A with two RAM 21s and the System Support 1 memory on. It showed both RAM 21s as 16-bit and the System Support 1 memory as 8-bit. It found a bad chip in the second RAM 21, the same one that the CPU 8085/88 version names, and stopped after that pass.
+
+**Not done yet on real hardware:**
+- A full pass without errors. Only 32K has passed on its own, twice.
+- A run with an 8-bit memory card, or with a RAM 16, 22 or 23
+
+Those cases, and other faults, have only been tried in an emulator that starts from the real DISK 1A boot EPROM (291B).
 
 ## What it needs, and what it can't do
 
@@ -128,20 +134,23 @@ Pass 1 OK
 **Compare the map with your cards first.** Memory that doesn't answer at all can't be tested, so a card that comes up short is a fault even if the pass says OK.
 
 - **RAM 16, 21, 22 and 23 should show `16-bit`,** the RAM 17 `8-bit`. A 16-bit card that shows `8-bit` doesn't answer with SIXTN*, or the CPU card doesn't see it.
-- **The time per word** should be near 2.6 us for a 16-bit card with a 5 MHz CPU (15 MHz crystal), and near 1.6 us at 8 MHz. An 8-bit card is slower.
+- **The time per word** should be near 2.6 us for a 16-bit card with a 5 MHz CPU (15 MHz crystal), and near 1.6 us at 8 MHz. An 8-bit card is slower. The real card showed 2.64 us for the RAM 21s and 4.04 us for the System Support 1 memory, where the emulator says 3.23.
 - `S` means that memory answers only in the last 4K of that 64K, which is where the System Support 1 has its RAM. It is shown but not tested.
 
 The test repeats until you press a key or a pass has errors. After a pass with errors it stops at the menu, because there is nothing more to learn until the card is fixed. **G** goes on anyway. The keys and the tests are the same as in the [CPU 286 version](../CPU286_RAM_TEST#keys).
 
 ## When there are errors
 
-After a pass with errors you get a list of the bad chips. This is an emulated RAM 21 with a bad chip:
+After a pass with errors you get a list of the bad chips. This is from the run on the real card, after pressing T and choosing 3 (RAM 21):
 
 ```
 Bad chips so far (? = only a suspect):
  RAM 21: row B3, bit 7  (038000-03FFFF odd)
-Card type taken from the memory size. Other card or a RAM 23? Stop and press T.
+?RAM 21: row A2, bit 7  (030000-037FFF even)
+?RAM 21: row B2, bit 7  (030000-037FFF odd)
 ```
+
+The memory of the two suspects, 030000 to 037FFF, then passed twice when it was tested on its own with **R**.
 
 - **A line without `?` is a bad chip.** Change those first, then test again.
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
