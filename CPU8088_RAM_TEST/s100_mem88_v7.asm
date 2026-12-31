@@ -1,6 +1,6 @@
 ; ============================================================================
-; S-100 memory test for the 8088 of a CompuPro CPU 8085/88                 v6
-; Made from the CPU 286 memory test v25.
+; S-100 memory test for the 8088 of a CompuPro CPU 8085/88                 v7
+; Made from the CPU 286 memory test v25, with the changes up to v29.
 ;
 ; Cards: CPU 8085/88, DISK 1A, System Support 1 at I/O 50h, 64 KB of good RAM at
 ; 000000h, and the memory cards to test: RAM 16, 17, 21, 22, 23 or other static RAM.
@@ -34,14 +34,17 @@ PROGCH  equ     8                       ; chunks 0 to 7 hold this program
 SS1CH   equ     0FF000h/800h
 LASTCH  equ     100000h/800h-1
 SPOT    equ     7F8h                    ; the 8 bytes of a chunk used by the search
-NBAD    equ     128
-BSIZE   equ     12                      ; bytes per entry of the bad list
+NBAD    equ     120
+BSIZE   equ     14                      ; bytes per entry of the bad list
 
 ; --- workspace, 2 KB --------------------------------------------------------
         absolute 0
 map     resb    (LASTCH+1)/8            ; one bit per chunk: memory found
-bad     resb    BSIZE*NBAD              ; chunk number, bad data bits, then the lowest and
-                                        ; highest bad word, for the even and the odd byte
+bad     resb    BSIZE*NBAD              ; +0 chunk number, + 8000h for a mere suspect
+                                        ; +2 bad bits in the first 1K, even and odd byte
+                                        ; +4 the same for the second 1K
+                                        ; +6 lowest and highest bad word, even byte
+                                        ; +10 the same for the odd byte
 nbad    resw    1
 full    resb    1                       ; bad list is full
 notes   resb    1                       ; 1 = gaps or repeats, 2 = workspace answers twice
@@ -66,9 +69,17 @@ lines   resw    1                       ; error lines left for this test
 ctype   resb    1                       ; card chosen with key T: 1 = RAM 21, 2 = 22, 3 = 16, 4 = 17,
                                         ; 5 = generic, 6 = 23 with 64K, 7 = 23 with 128K
 ty      resb    1                       ; card type being printed, same numbers
+; the next three are 0 unless the type is generic, chosen with key T
+csize   resb    1                       ; K per chip (1, 2, 4, 8), 0 = unknown
+card8   resb    1                       ; 1 = 8-bit card. The 8088 can't see that
+half1   resb    1                       ; 1 = 1K chips on an 8-bit card: two in a chunk
+gsel    resb    1                       ; the bit being listed, 0FFh = all eight at once
+gres    resb    1
 guess   resb    1                       ; 1 = type taken from the size, 2 = unknown
         alignb  2
 mask    resw    1                       ; chunk number bits that select the chip
+gmin    resw    1                       ; first and last bad address of a chunk
+gmax    resw    1
 sus     resw    1                       ; 8000h while adding a mere suspect
 jcopy   resw    1                       ; judge: copy, first read
 jsrc    resw    1                       ; source
@@ -198,6 +209,7 @@ mkey:   db      13,10,'Any key starts again.',13,10,0
 menu:   mov     sp,TOP
         cld
         mov     byte [incode],0
+        mov     word [sus],0            ; a key may stop the test anywhere
         call    badchips
 .m:     SAY     13,10,'G = go, B = block moves only, R = range, T = type of card',13,10
         SAY     'C = clear errors, M = map again, L = loop on an address',13,10,'> '
@@ -224,18 +236,46 @@ menu:   mov     sp,TOP
         jmp     mapit
 .t:     SAY     '1 = RAM 16, 2 = RAM 17, 3 = RAM 21, 4 = RAM 22, 5 = RAM 23 64K, 6 = RAM 23 128K,',13,10
         SAY     '7 = generic, 0 = go by the size: '
-        call    getkey
+        call    .ask
+        cmp     al,7
+        ja      .t
+        mov     bx,cards
+        cs xlatb
+        mov     dl,al
+        xor     cx,cx                   ; CL = size, CH = 8-bit
+        cmp     al,5
+        jne     .ts
+.w:     SAY     'Data width of the card: 1 = 8 bits, 2 = 16 bits: '
+        call    .ask
+        dec     al
+        cmp     al,1
+        ja      .w
+        xor     al,1
+        mov     ch,al
+.sz:    SAY     'Size of a RAM chip: 1 = 1K, 2 = 2K, 4 = 4K, 8 = 8K, 0 = unknown: '
+        call    .ask
+        cmp     al,8
+        ja      .sz
+        mov     cl,al
+        dec     al
+        and     al,cl
+        jnz     .sz                     ; not a power of two
+.ts:    mov     [ctype],dl
+        mov     [csize],cl
+        mov     [card8],ch
+        mov     al,0
+        cmp     cx,101h
+        jne     .th
+        inc     ax
+.th:    mov     [half1],al
+        jmp     menu
+.ask:   call    getkey                  ; a digit
         push    ax
         call    putc
         call    crlf
         pop     ax
         sub     al,'0'
-        cmp     al,7
-        ja      .t
-        mov     bx,cards
-        cs xlatb
-        mov     [ctype],al
-        jmp     menu
+        ret
 .g:     mov     al,0
 .bm:    mov     [only],al               ; not 0 for B
         jmp     passes
@@ -335,8 +375,9 @@ getadr: xor     bx,bx
 ; The bad list, one line per chip, named as printed on the CompuPro boards. An entry
 ; is 2K, a chip can be more. The card type comes from key T or from the size of the
 ; block of memory; if that says nothing, only the addresses and bits are listed, with
-; the lowest and highest bad address, because the chips may be smaller than 2K.
-        HOLE
+; the lowest and highest bad address, because the chips may be smaller than 2K. A generic
+; card gives one line per chip address range and bit if the chip size is known, else, and
+; for an unknown card, one per bit and run of 2K pieces.
 badchips:
         cmp     word [nbad],0
         jne     .b
@@ -344,7 +385,30 @@ badchips:
 .b:     pusha
         SAY     13,10,'Bad chips so far (? = only a suspect):',13,10
         mov     byte [guess],0
-        mov     word [t2],0             ; first the bad chips, then the suspects
+.so:    mov     cx,[nbad]               ; sort the list by address
+        dec     cx
+        jz      .sd
+        mov     si,bad
+        xor     dx,dx
+.s1:    mov     ax,[si]
+        cmp     ax,[si+BSIZE]
+        jbe     .s3
+        push    cx
+        mov     cx,BSIZE/2
+.s2:    mov     ax,[si]
+        xchg    ax,[si+BSIZE]
+        mov     [si],ax
+        inc     si
+        inc     si
+        loop    .s2
+        pop     cx
+        inc     dx
+        jmp     short .s4
+.s3:    add     si,BSIZE
+.s4:    loop    .s1
+        or      dx,dx
+        jnz     .so
+.sd:    mov     word [t2],0             ; first the bad chips, then the suspects
 .pass:  mov     byte [ty],1
 .type:  mov     bl,[ty]
         mov     bh,0
@@ -372,13 +436,19 @@ badchips:
         cmp     byte [ty],5
         jne     .x
 .mine:  cmp     byte [ty],5
-        jne     .chip
-        mov     bl,'A'
-        call    .gen
-        inc     bx
-        call    .gen
-        jmp     .x
-.chip:  and     di,[mask]               ; first chunk of the chip
+        jne     .m1
+        mov     al,[csize]
+        or      al,al
+        jz      .m1
+        cmp     byte [card8],0          ; chunks per chip: twice as many with 16 bits
+        je      .m0
+        shr     al,1
+        jnz     .m0
+        inc     ax                      ; two 1K chips in a chunk
+.m0:    cbw
+        neg     ax
+        mov     [mask],ax
+.m1:    and     di,[mask]               ; first chunk of the chip
         mov     bx,bad
 .p:     cmp     bx,si
         jae     .first
@@ -388,23 +458,52 @@ badchips:
         je      .x                      ; printed already
         add     bx,BSIZE
         jmp     .p
-.first: xor     dx,dx                   ; all bad bits of this chip
+.first: cmp     byte [ty],5
+        jne     .chip
+        cmp     byte [csize],0
+        jne     .chip
+        mov     bl,'A'
+.lb:    mov     byte [gsel],0FFh
+        call    .ent                    ; only what this entry has can start here
+        cmp     al,0FFh
+        jne     .lc
+        call    .gen
+.lc:    mov     dl,1
+.ld:    test    al,dl
+        jz      .le
+        mov     [gsel],dl
+        call    .gen
+.le:    shl     dl,1
+        jnz     .ld
+        inc     bx
+        cmp     byte [card8],0
+        jne     .lf
+        cmp     bl,'C'
+        jne     .lb
+.lf:    jmp     .x
+        HOLE
+.chip:  xor     dx,dx                   ; all bad bits of this chip
         xor     bp,bp                   ; and those listed the other way
         mov     bx,bad
         mov     cx,[nbad]
 .q:     mov     ax,[bx]
         and     ax,[mask]
+        push    si
+        call    .bits2
         cmp     ax,di
         jne     .q1
-        or      dx,[bx+2]
+        or      dx,si
 .q1:    xor     ax,8000h
         cmp     ax,di
         jne     .q2
-        or      bp,[bx+2]
-.q2:    add     bx,BSIZE
+        or      bp,si
+.q2:    pop     si
+        add     bx,BSIZE
         loop    .q
         mov     ax,bp
-        cmp     byte [ty],4
+        cmp     byte [half1],0
+        jne     .w16
+        call    .is8
         jne     .w16
         or      dl,dh                   ; 8-bit card: one chip has both bytes
         mov     dh,0
@@ -413,8 +512,10 @@ badchips:
 .w16:   or      di,di
         jns     .pr
         cmp     byte [ty],1             ; leave out suspects that are bad for certain
+        je      .w7
+        cmp     byte [ty],5
         jne     .w8
-        not     ax                      ; RAM 21: one chip per bit
+.w7:    not     ax                      ; RAM 21, generic: one chip per bit
         and     dx,ax
         jmp     short .pr
 .w8:    or      al,al
@@ -450,124 +551,184 @@ badchips:
         SAY     'Card type taken from the memory size. Other card, a RAM 17 or RAM 23? Stop and press T.',13,10
 .f2:    popa
         ret
-; Generic card: no chip names, one line for each range of bad 2K pieces in a row.
-; Print the range that starts at DI, if one does. BL = A (even byte) or B (odd)
+; Chip size unknown: one line for each run of 2K pieces in which bit [gsel] is bad.
+; Print the one that starts at DI, if one does. BL = A (even byte) or B (odd)
 .gen:   pusha
         call    .gbits
         jz      .g9
-        mov     dh,dl
+        push    word [gmin]
+        push    word [gmax]
         mov     si,di
         test    di,1FFFh
         jz      .g1
         dec     di
         call    .gbits
-        jnz     .g9                     ; no, it started lower
+        jnz     .g8                     ; no, it started lower
         inc     di
 .g1:    inc     di
         call    .gbits
         jz      .g2
-        or      dh,dl
+        pop     ax
+        push    word [gmax]
         jmp     .g1
-.g2:    mov     al,' '
-        or      si,si
-        jns     .g3
-        mov     al,'?'
-.g3:    call    putc
-        push    dx
+.g2:    call    .sign
+        cmp     byte [card8],0
+        jne     .g5
+        cmp     bl,'A'
+        jne     .g4
+        SAY     'even '
+        jmp     short .g5
+.g4:    SAY     'odd '
+.g5:    mov     dl,[gsel]
+        call    .gbit
+        SAY     ': '
         mov     dx,si
-        call    .gadr
+        xor     cx,cx                   ; the first address of the run
+        call    .ga
         mov     al,'-'
         call    putc
         lea     dx,[di-1]
-        call    .gadr0
-        pop     dx
-        cmp     bl,'A'
-        jne     .g4
-        SAY     ' even'
-        jmp     short .g5
-.g4:    SAY     ' odd'
-.g5:    mov     al,','
-        call    putc
-        mov     dl,dh
-        call    bitnos
+        mov     cx,7FFh                 ; the last
+        call    .ga
         SAY     '  (errors at '
-        mov     dx,si                   ; the lowest in the first piece
-        mov     bp,4
-        call    .gerr
+        pop     bx                      ; last, first
+        pop     cx
+        mov     dx,si
+        call    .ga
         mov     al,'-'
         call    putc
-        lea     dx,[di-1]               ; the highest in the last
-        mov     bp,6
-        call    .gerr
+        mov     cx,bx
+        lea     dx,[di-1]
+        call    .ga
         SAY     ')',13,10
+        jmp     short .g9
+.g8:    pop     ax
+        pop     ax
 .g9:    popa
         ret
-; print the bad address of chunk DX, byte BL. BP = 4 for the lowest, 6 for the highest
-.gerr:  push    bx
-        xor     cx,cx
-        cmp     bl,'A'
-        je      .i
-        add     bp,4
-        inc     cx
-.i:     mov     bx,bad
-.j:     cmp     [bx],dx                 ; it is in the list
-        je      .k
-        add     bx,BSIZE
-        jmp     .j
-.k:     add     bx,bp
-        mov     ax,dx
-        shr     ax,5
-        call    hex2
-        mov     dx,[bx]
-        or      dx,cx
-        pop     bx
-        jmp     hex4
-.gadr0: mov     cx,7FFh                 ; the last address of chunk DX
-        jmp     short .ga
-.gadr:  xor     cx,cx                   ; the first
-.ga:    mov     ax,dx
+.gbit:  cmp     dl,0FFh
+        je      .gall
+        jmp     bitnos
+.gall:  SAY     'all bits'
+        ret
+.sign:  mov     al,' '
+        or      di,di
+        jns     .sg
+        mov     al,'?'
+.sg:    jmp     putc
+.ga:    mov     ax,dx                   ; address CX of chunk DX
         shr     ax,5
         call    hex2
         shl     dx,11
         or      dx,cx
         jmp     hex4
-; DL = bad bits of chunk DI, byte BL. Suspects without the certain ones. ZF = none
-.gbits: push    si
+; ZF = a chip holds both bytes
+.is8:   cmp     byte [ty],4
+        je      .i8
+        cmp     byte [ty],5
+        jne     .i8
+        cmp     byte [card8],1
+.i8:    ret
+; SI = the bad bits of the entry at BX: even byte low, odd byte high. With two 1K chips in
+; a chunk: first 1K low, second 1K high
+.bits2: mov     si,[bx+2]
+        cmp     byte [half1],0
+        jne     .b2
+        or      si,[bx+4]
+        ret
+.b2:    push    ax
         push    dx
-        xor     dx,dx
-        xor     bp,bp
+        mov     ax,si
+        or      al,ah
+        mov     dx,[bx+4]
+        or      dl,dh
+        mov     ah,dl
+        mov     si,ax
+        pop     dx
+        pop     ax
+        ret
+; AL = bad bits of the entry at SI, byte BL, or of both bytes on an 8-bit card
+.ent:   mov     ax,[si+2]
+        or      ax,[si+4]
+        cmp     byte [card8],0
+        jne     .en1
+        cmp     bl,'A'
+        je      .en2
+        mov     al,ah
+.en1:   or      al,ah
+.en2:   ret
+; Is bit [gsel] bad in chunk DI, byte BL? ZF = no. If all bits are bad there, that counts
+; as 0FFh only. Suspects without the certain ones.
+; [gmin], [gmax] = first and last bad address in the chunk
+.gbits: pusha
+        xor     dx,dx                   ; DL = bits, DH = those listed the other way
+        mov     word [gmin],-1
+        mov     [gmax],dx
         mov     si,bad
         mov     cx,[nbad]
 .h:     mov     ax,[si]
         cmp     ax,di
+        jne     .h3
+        call    .ent
+        or      dl,al
+        cmp     bl,'A'
         jne     .h1
-        mov     dx,[si+2]
-.h1:    xor     ax,8000h
+        mov     ax,[si+6]
+        mov     bp,[si+8]
+        call    .mm
+        cmp     byte [card8],0
+        je      .h4
+.h1:    mov     ax,[si+10]
+        cmp     ax,-1                   ; no errors in this byte
+        je      .h4
+        mov     bp,[si+12]
+        inc     ax
+        inc     bp
+        call    .mm
+        jmp     short .h4
+.h3:    xor     ax,8000h
         cmp     ax,di
-        jne     .h2
-        mov     bp,[si+2]
-.h2:    add     si,BSIZE
+        jne     .h4
+        call    .ent
+        or      dh,al
+.h4:    add     si,BSIZE
         loop    .h
-        mov     ax,bp
         or      di,di
-        jns     .h4
-        not     ax
-        and     dx,ax
-.h4:    cmp     bl,'A'
+        jns     .h9
+        not     dh
+        and     dl,dh
+.h9:    mov     al,[gsel]
+        mov     ah,dl
+        and     dl,al
+        cmp     al,ah
         je      .h5
-        mov     dl,dh
-.h5:    pop     ax
-        mov     dh,ah                   ; keep DH
-        pop     si
-        or      dl,dl
+        cmp     al,0FFh                 ; is just one of the two 0FFh?
+        je      .h0
+        cmp     ah,0FFh
+        jne     .h5
+.h0:    mov     dl,0
+.h5:    mov     [gres],dl
+        popa
+        cmp     byte [gres],0
         ret
+.mm:    cmp     ax,[gmin]
+        jae     .mm1
+        mov     [gmin],ax
+.mm1:   cmp     bp,[gmax]
+        jbe     .mm2
+        mov     [gmax],bp
+.mm2:   ret
 ; the chips of one byte: DL = bad bits, BL = A (even) or B (odd)
 .lane:  or      dl,dl
         jz      .r
         cmp     byte [ty],1
+        je      .l0
+        cmp     byte [ty],5
         jne     .line
-        push    dx
-        mov     dh,dl                   ; RAM 21: one line per bit
+        cmp     dl,0FFh
+        je      .line
+.l0:    push    dx
+        mov     dh,dl                   ; RAM 21, generic: one line per bit
         mov     dl,1
 .l1:    test    dh,dl
         jz      .l2
@@ -577,12 +738,19 @@ badchips:
         pop     dx
 .r:     ret
 .line:  push    dx
-        mov     al,' '
-        or      di,di
-        jns     .sure
-        mov     al,'?'
-.sure:  call    putc
-        SAY     'RAM '
+        call    .sign
+        cmp     byte [ty],5
+        jne     .named
+        mov     al,[csize]
+        call    hex1
+        SAY     'K chip at '
+        call    .rng
+        SAY     ', '
+        call    .gbit
+        call    crlf
+        pop     dx
+        ret
+.named: SAY     'RAM '
         cmp     byte [ty],6
         jae     .r23
         cmp     byte [ty],2
@@ -644,13 +812,23 @@ badchips:
         and     al,31
         shl     al,3
         call    hex2
-.bits:  mov     al,','
-        call    putc
+.bits:  SAY     ', '
         call    bitnos
         SAY     '  ('
+        call    .rng
+        SAY     ')',13,10
+        pop     dx
+        ret
+; the addresses of the chip at DI, BL
+.rng:   push    dx
         mov     dx,di
         shl     dx,11
-        call    .adr
+        cmp     byte [half1],0
+        je      .rn1
+        cmp     bl,'A'
+        je      .rn1
+        or      dh,4                    ; the second 1K
+.rn1:   call    .adr
         mov     al,'-'
         call    putc
         mov     dx,[mask]               ; last chunk of the chip
@@ -658,18 +836,20 @@ badchips:
         or      dx,di
         shl     dx,11
         or      dx,7FFh
-        call    .adr
-        cmp     byte [ty],4
+        cmp     byte [half1],0
+        je      .rn2
+        cmp     bl,'A'
+        jne     .rn2
+        and     dh,0FBh
+.rn2:   call    .adr
+        call    .is8
         je      .e
         cmp     bl,'A'
         jne     .o
         SAY     ' even'
         jmp     short .e
 .o:     SAY     ' odd'
-.e:     mov     al,')'
-        call    putc
-        call    crlf
-        pop     dx
+.e:     pop     dx
         ret
 .adr:   mov     al,[page]
         call    hex2
@@ -679,7 +859,7 @@ cards:  db      0,3,4,1,2,6,7,5         ; key to type
 
 bitnos: push    ax                      ; print the numbers of the bits in DL
         push    cx
-        SAY     ' bit'
+        SAY     'bit'
         mov     cx,8
         mov     ah,'0'
 .b:     shr     dl,1
@@ -874,6 +1054,7 @@ tcode:  mov     ax,[errs]
         jnz     .bad
         loop    .l
         jmp     short .x
+        HOLE
 .bad:   call    count
         SAY     13,10,'   Code run from this memory gave a wrong result'
 .x:     mov     byte [incode],0
@@ -883,8 +1064,7 @@ tcode:  mov     ax,[errs]
 ; ============================================================================
 ; Find the memory. Only the 8 bytes at SPOT in each chunk are written, which the
 ; workspace leaves free, so a card that shows up at several addresses can't harm it.
-        HOLE
-search: SAY     13,10,'Looking for memory'
+search: SAY     13,10,'Looking for memory, one dot = 64K:   '
         mov     byte [notes],0
         mov     word [mirror],0
         push    ds
@@ -924,8 +1104,13 @@ search: SAY     13,10,'Looking for memory'
         mov     [es:di+2],ax
 .no:    dec     si
         jns     .a
+        SAY     13,10,'Checking for repeats, one dot = 64K: '
         xor     si,si
-.v:     mov     ax,si
+.v:     test    si,1Fh
+        jnz     .v1
+        mov     al,'.'
+        call    putc
+.v1:    mov     ax,si
         mov     bx,map
         call    bit
         test    [bx],al
@@ -1130,6 +1315,9 @@ start:  cli
         mov     [only],al
         mov     [incode],al
         mov     [ctype],al
+        mov     [csize],al
+        mov     [card8],al
+        mov     [half1],al
         mov     [first],ax
         mov     word [wsch],WSCH
         mov     word [last],LASTCH
@@ -1331,7 +1519,6 @@ now:    mov     al,0                    ; BX = 8253 counter 0, counts down at 2 
         ret
 
 ; ============================================================================
-        HOLE
 passes: mov     sp,TOP
 .pass:  inc     word [passn]
         SAY     13,10,'Pass '
@@ -1348,6 +1535,7 @@ passes: mov     sp,TOP
         jnc     .run
         SAY     'No memory to test in this range',13,10
         jmp     menu
+        HOLE
 .run:   call    prange
         call    mark
         cmp     byte [only],0
@@ -1396,6 +1584,7 @@ passes: mov     sp,TOP
         sub     ax,[perr]
         sbb     dx,[perr+2]
         call    result
+        push    cx                      ; 0 = no errors in this pass
         mov     ax,[errs]
         or      ax,[errs+2]
         jz      .z
@@ -1403,11 +1592,17 @@ passes: mov     sp,TOP
         mov     ax,[errs]
         mov     dx,[errs+2]
         call    result
-        call    badchips
-.z:     test    byte [notes],1
+.z:     pop     cx
+        test    byte [notes],1
         jz      .z1
         call    gaps
-.z1:    jmp     .pass
+.z1:    jcxz    .z2
+        SAY     'Stopped, because this pass had errors.',13,10
+        jmp     menu                    ; it prints the list of bad chips
+.z2:    cmp     word [nbad],0
+        je      .z3
+        call    badchips
+.z3:    jmp     .pass
 
 mark:   mov     ax,[errs]
         mov     [rerr],ax
@@ -1521,30 +1716,36 @@ record: or      bp,bp
         mov     [bx],si
         xor     ax,ax
         mov     [bx+2],ax
-        mov     [bx+6],ax
-        mov     [bx+10],ax
-        dec     ax
         mov     [bx+4],ax
         mov     [bx+8],ax
+        mov     [bx+12],ax
+        dec     ax
+        mov     [bx+6],ax
+        mov     [bx+10],ax
 .have:  mov     [lastp],bx
-        or      [bx+2],bp
+        mov     si,bx
+        test    dh,4                    ; which 1K?
+        jz      .k1
+        inc     si
+        inc     si
+.k1:    or      [si+2],bp
         mov     ax,bp
         or      al,al
         jz      .odd
-        cmp     dx,[bx+4]
+        cmp     dx,[bx+6]
         jae     .e1
-        mov     [bx+4],dx
-.e1:    cmp     dx,[bx+6]
-        jbe     .odd
         mov     [bx+6],dx
+.e1:    cmp     dx,[bx+8]
+        jbe     .odd
+        mov     [bx+8],dx
 .odd:   or      ah,ah
         jz      .x
-        cmp     dx,[bx+8]
+        cmp     dx,[bx+10]
         jae     .o1
-        mov     [bx+8],dx
-.o1:    cmp     dx,[bx+10]
-        jbe     .x
         mov     [bx+10],dx
+.o1:    cmp     dx,[bx+12]
+        jbe     .x
+        mov     [bx+12],dx
 .x:     popa
 .r:     ret
 ; the same for bits CX of a word at DI that may start at an odd address: its low
@@ -1565,6 +1766,9 @@ blame:  pusha
         ret
 count:  add     word [errs],1
         adc     word [errs+2],0
+        push    ax                      ; many errors take time: look for a key at each
+        call    kchk
+        pop     ax
         ret
 padi:   mov     al,[page]               ; print page and DI
         call    hex2
@@ -1576,8 +1780,8 @@ padi:   mov     al,[page]               ; print page and DI
 err:    pusha
         mov     bp,ax
         xor     bp,dx                   ; bad bits
-        call    count
         call    record
+        call    count
 .pr:    cmp     word [lines],0
         je      .x
         dec     word [lines]
@@ -1710,6 +1914,8 @@ soft:   call    count
 .x:     ret
 
 ; AX = test value for address DI: different for every address in the page
+INV     equ     1FE0h                   ; BP xor this gives the inverse of every value (a NOT
+                                        ; of BP would leave the low byte as it is)
 %macro  VALUE 0
         mov     ax,di
         xor     ax,bp
@@ -1724,7 +1930,7 @@ tbytes: call    kchk
         call    .one
         call    kchk
         mov     bp,[passn]
-        not     bp
+        xor     bp,INV
 .one:   mov     di,[lo]
         mov     cx,[cnt]
 .w:     VALUE
@@ -1788,7 +1994,7 @@ tmove:  call    kchk
         mov     bp,[passn]
         ror     bp,4
         call    .one
-        not     bp
+        xor     bp,INV
 .one:   mov     bx,[cnt]
         call    .half
         call    tall.fill
@@ -1829,7 +2035,8 @@ tmove:  call    kchk
         pop     cx
         pop     di
         pop     si
-.c:     push    si
+.c:     call    kchk
+        push    si
         push    di
         push    cx
 .c1:    db      26h                     ; ES:
@@ -1893,7 +2100,7 @@ tall:   mov     si,.fill
         xor     ax,[passn]
         test    byte [passn],1
         jz      .s
-        not     ax
+        xor     ax,INV
 .s:     mov     bp,ax
         mov     di,[lo]
         mov     cx,[cnt]
@@ -2055,7 +2262,6 @@ getkey: in      al,USTAT
         ret
 
 ; Terminal without a stack, return to BP
-        HOLE
 rhex:   mov     cx,4                    ; a space and DX
         mov     al,' '
         jmp     short .o
@@ -2075,6 +2281,7 @@ rhex:   mov     cx,4                    ; a space and DX
         dec     cx
         jns     .d
         jmp     bp
+        HOLE
 rputs:  mov     ah,[cs:si]
         inc     si
         or      ah,ah
@@ -2091,7 +2298,7 @@ pats:   dw      0,5555h,3333h,0F0Fh,00FFh
 patend:
 pics:   db      11h,50h, 20h,51h, 80h,51h, 1,51h, 0FFh,51h      ; master, slave on IR7
         db      11h,52h, 28h,53h, 7,53h, 1,53h, 0FFh,53h        ; slave
-hello:  db      13,10,13,10,'S-100 memory test for the 8088, v6',13,10
+hello:  db      13,10,13,10,'S-100 memory test for the 8088, v7',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100',13,10,0
 mload:  db      13,10,'The program is damaged: bad load or bad RAM at 001000-003FFF. Sum',0
 mnoram: db      13,10,'No good RAM at 000800-000FFF, wrong at',0
