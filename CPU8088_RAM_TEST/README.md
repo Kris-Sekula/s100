@@ -6,7 +6,7 @@
 
 A boot disk that turns a CompuPro CPU 8085/88 into a memory card tester. It needs no operating system. The 8085 loads the test from the floppy and hands over to the 8088, which finds the memory cards, tests them in a loop and names the bad chip as it is printed on the board.
 
-- **Cards:** CompuPro RAM 16, RAM 17, RAM 21, RAM 22 and RAM 23. For any other static memory card, it lists the bad addresses and data bits.
+- **Cards:** CompuPro RAM 16, RAM 17, RAM 20, RAM 21, RAM 22 and RAM 23. For any other static memory card, it lists the bad addresses and data bits.
 - **Range:** 004000 to 0FFFFF, the 1 MB that the 8088 can reach
 - **Output:** a serial terminal on the System Support 1
 
@@ -20,11 +20,13 @@ A boot disk that turns a CompuPro CPU 8085/88 into a memory card tester. It need
 **It can't:**
 - **Test the first 16K** (000000 to 003FFF), because the program is there. To test that part, swap the addresses of two cards.
 - **Test the 16-bit side of a card.** The 8088 moves every word as two bytes. A card can pass here and still fail with a CPU 286 or 8086.
-- **See whether a card is 8-bit or 16-bit.** You have to choose a RAM 17 yourself, with key T. For other makes, the test asks for the width.
+- **See whether a card is 8-bit or 16-bit.** You have to choose a RAM 17 or RAM 20 yourself, with key T. For other makes, the test asks for the width.
 - **Reach memory above 0FFFFF.**
 - **Help with a machine that doesn't boot.** The [CPU 286 version](../CPU286_RAM_TEST) runs from EPROMs and doesn't need a disk.
 
 ## Status
+
+**Version 9 has only run in the emulator so far.** Since version 7 it has the RAM 20, and new keys in the card menu: the CompuPro cards in order, then generic, which is also Enter.
 
 Version 7 works on real hardware, where two good RAM 21s passed. Its new list of bad chips has only been checked in simulation so far. Version 6 found a known bad chip in a RAM 21 on real hardware and named it. The other cards haven't been tried with the 8088 yet, see the [CPU 286 version](../CPU286_RAM_TEST) for what was tested there.
 
@@ -32,8 +34,8 @@ Version 7 works on real hardware, where two good RAM 21s passed. Its new list of
 
 | File | What it is |
 |---|---|
-| `S100_MEM88_v7.img` | The boot disk. 625920 bytes, CRC32 `3FD7209B` |
-| `s100_mem88_v7.asm` | Source of the test for the 8088, for NASM |
+| `S100_MEM88_v9.img` | The boot disk. 625920 bytes, CRC32 `8728B2C3` |
+| `s100_mem88_v9.asm` | Source of the test for the 8088, for NASM |
 | `build.py` | The 8085 loader, and the program that builds the disk image |
 
 ## Setting up
@@ -88,6 +90,7 @@ Put a good card at 000000 and the card to test behind it.
 |---|---|---|
 | RAM 16 | 64K | 010000 or higher |
 | RAM 17 | 64K | 010000 or higher, not in global mode |
+| RAM 20 | 32K | 010000 or higher, not in global mode: S1 all ON, S2-1 to S2-5 OFF, S2-6 ON, U11 fitted, U6 and U10 empty. S3-1 is A16, and there OFF is 1 |
 | RAM 21 | 128K | **020000** or higher, because it moves only in 128K steps: S1-1 to S1-6 ON, S1-7 OFF |
 | RAM 22 | 256K | 040000 or higher, because it moves only in 256K steps |
 | RAM 23 | 64K or 128K | A multiple of its size |
@@ -108,7 +111,7 @@ Memory map, one character = 2K: + memory, . nothing, P this program, S System Su
  020000  ++++++++ ++++++++ ++++++++ ++++++++ 2.15 us/word
  030000  ++++++++ ++++++++ ++++++++ ++++++++ 2.15 us/word
  0F0000  ........ ........ ........ ......SS 2.65 us/word
-240K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K, RAM 23: 64K or 128K)
+240K to test (RAM 16, 17: 64K each, 20: 32K, 21: 128K, 22: 256K, 23: 64K or 128K)
 The program needs the 16K marked P. To test those, swap the cards.
 
 Testing. Any key stops and shows the menu.
@@ -134,7 +137,7 @@ At the end of a pass with errors the test stops and lists the bad chips. For the
 
 ### CompuPro cards
 
-Choose the card by its number, for example 3 for a RAM 21. This is a RAM 21 with a known bad chip in row B3, BIT 7:
+Choose the card by its number, for example 4 for a RAM 21. This is a RAM 21 with a known bad chip in row B3, BIT 7:
 
 ```
 Bad chips so far (? = only a suspect):
@@ -147,9 +150,11 @@ Bad chips so far (? = only a suspect):
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
 - `even` is the byte at even addresses, `odd` the byte at odd addresses.
 
+**For a RAM 20** press **3**. The test then asks where the card starts. Type the hex digit that S2-1 to S2-4 are set to, for example 0 for 010000 or 8 for 018000. The list gives the row and the bit, as they are marked on the board. The choice counts for all memory, so read only the lines of the RAM 20. More in the [CPU 286 readme](../CPU286_RAM_TEST#check-the-card-type).
+
 ### Other makes
 
-Choose **7** (generic). The test asks two questions:
+Press **8** or Enter (generic). The test asks two questions:
 
 ```
 Data width of the card: 1 = 8 bits, 2 = 16 bits:
