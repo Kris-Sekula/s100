@@ -1,8 +1,8 @@
 ; ============================================================================
-; CPU 286 S-100 memory test                                               v29
+; CPU 286 S-100 memory test                                               v30
 ;
 ; Cards: CPU 286 (this program in U25/U26, S1-4, S1-7 and S1-8 OFF), System
-; Support 1 at I/O 50h, and the memory cards to test: RAM 16, 17, 21, 22, 23 or any
+; Support 1 at I/O 50h, and the memory cards to test: RAM 16, 17, 20, 21, 22, 23 or any
 ; other static memory. No disk access.
 ;
 ; The program always runs from the EPROMs. It uses the 80286's protected mode,
@@ -80,9 +80,9 @@ lines   resw    1                       ; error lines left for this test
 gdtr    resw    6*4                     ; descriptor table
 gdtrp   resw    3                       ; and the operand of LGDT for it
 ctype   resb    1                       ; card chosen with key T: 1 = RAM 21, 2 = 22, 3 = 16, 4 = 17,
-                                        ; 5 = generic, 6 = 23 with 64K, 7 = 23 with 128K
+                                        ; 5 = generic, 6 = 23 with 64K, 7 = 23 with 128K, 8 = RAM 20
 ty      resb    1                       ; card type being printed, same numbers
-csize   resb    1                       ; generic: K per chip (1, 2, 4, 8), 0 = unknown
+csize   resb    1                       ; K per chip (1, 2, 4, 8), 0 = unknown. RAM 20: row 0 is at x000h
 gsel    resb    1                       ; the bit being listed, 0FFh = all eight at once
 guess   resb    1                       ; 1 = type taken from the size, 2 = unknown
         alignb  2
@@ -204,11 +204,13 @@ menu:   mov     sp,TOP
         jne     .m
         jmp     mapit
 .t:     SAY     '1 = RAM 16, 2 = RAM 17, 3 = RAM 21, 4 = RAM 22, 5 = RAM 23 64K, 6 = RAM 23 128K,',10
-        SAY     '7 = generic, 0 = go by the size: '
+        SAY     '7 = generic, 8 = RAM 20, 0 = go by the size: '
         call    .ask
-        cmp     al,7
+        cmp     al,8
         ja      .t
+        je      .st
         mov     ah,0
+        cmp     al,7
         je      .sz
 .ts:    mov     [csize],ah
         mov     bx,cards
@@ -224,6 +226,19 @@ menu:   mov     sp,TOP
         and     al,ah
         jnz     .sz                     ; not a power of two
         mov     al,7
+        jmp     .ts
+.st:    SAY     'The RAM 20 starts at (0 = 0000, 8 = 8000, F = F000): '
+        call    .ask
+        cmp     al,9
+        jbe     .st1
+        and     al,0DFh                 ; A to F, also small
+        sub     al,7
+        cmp     al,10
+        jb      .st
+        cmp     al,15
+        ja      .st
+.st1:   mov     ah,al
+        mov     al,8
         jmp     .ts
 .ask:   call    getkey                  ; a digit
         push    ax
@@ -458,9 +473,11 @@ badchips:
         jns     .pr
         cmp     byte [ty],1             ; leave out suspects that are bad for certain
         je      .w7
+        cmp     byte [ty],8
+        je      .w7
         cmp     byte [ty],5
         jne     .w8
-.w7:    not     ax                      ; RAM 21, generic: one chip per bit
+.w7:    not     ax                      ; RAM 20, 21, generic: one chip per bit
         and     dx,ax
         jmp     short .pr
 .w8:    or      al,al
@@ -480,7 +497,7 @@ badchips:
         dec     cx
         jnz     .n
         inc     byte [ty]
-        cmp     byte [ty],8
+        cmp     byte [ty],9
         jne     .type
         xor     word [t2],8000h
         js      .pass
@@ -493,7 +510,7 @@ badchips:
         jmp     short .f2
 .f1:    test    byte [guess],1
         jz      .f2
-        SAY     'Card type taken from the memory size. Other card or a RAM 23? Stop and press T.',10
+        SAY     'Card type guessed from the size. Other card, RAM 20 or 23? Stop and press T.',10
 .f2:    popa
         ret
 ; Generic card, chip size unknown: one line for each run of 2K pieces in which bit
@@ -507,10 +524,14 @@ badchips:
         test    di,1FFFh
         jz      .g1
         dec     di
+        call    .gsame                  ; another width: it starts here
+        jnz     .g0
         call    .gbits
         jnz     .g8                     ; no, it started lower
-        inc     di
+.g0:    inc     di
 .g1:    inc     di
+        call    .gsame
+        jnz     .g2
         call    .gbits
         jz      .g2
         pop     ax
@@ -550,6 +571,26 @@ badchips:
 .g8:    pop     ax
         pop     ax
 .g9:    popa
+        ret
+; ZF = the cards at [page] and at chunk DI are both 8-bit or both 16-bit
+.gsame: push    ax
+        push    cx
+        xor     cx,cx
+        call    is8
+        jz      .gs1
+        inc     cx
+.gs1:   push    word [page]
+        mov     ax,di
+        and     ah,1Fh
+        shr     ax,5
+        mov     [page],ax
+        call    is8
+        pop     word [page]
+        jz      .gs2
+        dec     cx
+.gs2:   or      cx,cx
+        pop     cx
+        pop     ax
         ret
 .gbit:  cmp     dl,0FFh
         je      .gall
@@ -680,12 +721,14 @@ badchips:
         jz      .r
         cmp     byte [ty],1
         je      .l0
+        cmp     byte [ty],8
+        je      .l0
         cmp     byte [ty],5
         jne     .line
         cmp     dl,0FFh
         je      .line
 .l0:    push    dx
-        mov     dh,dl                   ; RAM 21, generic: one line per bit
+        mov     dh,dl                   ; RAM 20, 21, generic: one line per bit
         mov     dl,1
 .l1:    test    dh,dl
         jz      .l2
@@ -708,6 +751,8 @@ badchips:
         pop     dx
         ret
 .named: SAY     'RAM '
+        cmp     byte [ty],8
+        je      .r20
         cmp     byte [ty],6
         jae     .r23
         cmp     byte [ty],2
@@ -769,6 +814,13 @@ badchips:
         and     al,31
         shl     al,3
         call    hex2
+        jmp     short .bits
+.r20:   SAY     '20: row '
+        mov     ax,di
+        shr     al,1                    ; A15-A12
+        sub     al,[csize]              ; row 0 is where the card starts
+        and     al,7
+        call    hex1
 .bits:  SAY     ', '
         call    bitnos
         SAY     '  ('
@@ -815,8 +867,8 @@ badchips:
 .adr:   mov     al,[page]
         call    hex2
         jmp     hex4
-masks:  dw      -16,-8,-2,-1,-1,-8,-8   ; 32K, 16K, 4K, 2K per chip
-cards:  db      0,3,4,1,2,6,7,5         ; key to type
+masks:  dw      -16,-8,-2,-1,-1,-8,-8,-2   ; 32K, 16K, 4K, 2K per chip
+cards:  db      0,3,4,1,2,6,7,5,8       ; key to type
 
 bitnos: push    ax                      ; print the numbers of the bits in DL
         push    cx
@@ -1443,7 +1495,7 @@ showmap:SAY     10,10,'Memory map, one character = 2K: + memory, . nothing, P th
         xor     dx,dx
         shl     ax,1
         call    dec32
-        SAY     'K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K, RAM 23: 64K or 128K)',10
+        SAY     'K to test (RAM 16, 17: 64K each, 20: 32K, 21: 128K, 22: 256K, 23: 64K or 128K)',10
         mov     ax,[wsch]
         cmp     ax,SS1CH
         jne     .nc
@@ -1461,7 +1513,7 @@ showmap:SAY     10,10,'Memory map, one character = 2K: + memory, . nothing, P th
         SAY     'The RAM at '
         call    .twin
         SAY     ' answers there too, so these 2K were skipped. To test them,',10
-        SAY     'set the card to 000000, RAM 17 not global, SS1 S1-6 OFF.',10
+        SAY     'set the card to 000000, RAM 17, 20 not global, SS1 S1-6 OFF.',10
 .m2:    mov     dx,[mirror]
         or      dx,dx
         jz      .m5
@@ -2001,6 +2053,8 @@ soft:   call    count
 .x:     ret
 
 ; AX = test value for address DI: different for every address in the page
+INV     equ     1FE0h                   ; BP xor this gives the inverse of every value (a NOT
+                                        ; of BP would leave the low byte as it is)
 %macro  VALUE 0
         mov     ax,di
         xor     ax,bp
@@ -2015,7 +2069,7 @@ tbytes: call    kchk
         call    .one
         call    kchk
         mov     bp,[passn]
-        not     bp
+        xor     bp,INV
 .one:   mov     di,[lo]
         mov     cx,[cnt]
 .w:     VALUE
@@ -2079,7 +2133,7 @@ tmove:  call    kchk
         mov     bp,[passn]
         ror     bp,4
         call    .one
-        not     bp
+        xor     bp,INV
 .one:   mov     bx,[cnt]
         call    .half
         call    tall.fill
@@ -2185,7 +2239,7 @@ tall:   mov     si,.fill
         xor     ax,[passn]
         test    byte [passn],1
         jz      .s
-        not     ax
+        xor     ax,INV
 .s:     mov     bp,ax
         mov     di,[lo]
         mov     cx,[cnt]
@@ -2210,10 +2264,10 @@ tall:   mov     si,.fill
 .bad:   call    err
         jmp     .k
 
-; Type of the card at page [page]: [ctype] if RAM 17 or generic was chosen, 4 for 8 bits,
-; [ctype] if another card was chosen, else
-; by the size of the block of 16-bit memory it is in: 1 to 3, or 0 = unknown.
-; A RAM 23 has the same size as a RAM 16 or 21, so it must be chosen
+; Type of the card at page [page]: [ctype] if RAM 17 or generic was chosen. For 8 bits
+; RAM 20 if that was chosen, else RAM 17. For 16 bits [ctype] if another card was chosen,
+; else by the size of the block of 16-bit memory it is in: 1 to 3, or 0 = unknown.
+; A RAM 23 has the same size as a RAM 16 or 21, so it must be chosen, and so must a RAM 20
 typeof: push    bx
         push    dx
         mov     al,[ctype]
@@ -2223,12 +2277,19 @@ typeof: push    bx
         je      .r
         mov     dx,[page]
         call    is8
-        mov     al,4
-        jnz     .r
         mov     al,[ctype]
+        jz      .w
+        cmp     al,8
+        je      .r
+        or      al,al
+        mov     al,4                    ; 8 bits: RAM 17, just a guess if none was chosen
+        jnz     .r
+        jmp     .g
+.w:     cmp     al,8                    ; RAM 20: only for 8 bits
+        je      .bs
         or      al,al
         jnz     .r
-        mov     bx,dx
+.bs:    mov     bx,dx
 .lo:    dec     bx                      ; BX = the page below the block
         call    .mem
         jnz     .lo
@@ -2418,7 +2479,7 @@ gdtp:   dw      gdtend-gdt-1,gdt
         db      0FFh,0FFh
 idtp:   dw      idtend-idt-1,idt
         db      0FFh,0FFh
-hello:  db      13,10,13,10,'CPU 286 S-100 memory test v29',13,10
+hello:  db      13,10,13,10,'CPU 286 S-100 memory test v30',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU286_RAM_TEST',13,10,0
 mrom1:  db      'EPROM misread. Check the chips and pin 1. Sums',0
 mrom2:  db      'Second half of the EPROMs not readable. Set S1-7 and S1-8 OFF. Sums',0

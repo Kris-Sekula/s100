@@ -6,16 +6,18 @@
 
 A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs no operating system. It finds the memory cards, tests them in a loop and names the bad chip as it is printed on the board.
 
-- **Cards:** CompuPro RAM 16, RAM 17, RAM 21, RAM 22 and RAM 23. For any other static memory card, it lists the bad addresses and data bits.
+- **Cards:** CompuPro RAM 16, RAM 17, RAM 20, RAM 21, RAM 22 and RAM 23. For any other static memory card, it lists the bad addresses and data bits.
 - **8 and 16 bits:** it uses 16-bit transfers on cards that support them, and shows for each 64K whether the memory is 8-bit or 16-bit. The CPU 8085/88 version can't do that.
 - **Range:** 004000 to 0FFFFF, the 1 MB that the 8086 can reach
 - **Output:** a serial terminal on the System Support 1
 
 ## Status
 
+**Version 3 has only run in the emulator so far.** It adds the RAM 20: press **T**, then **8**. It also says that RAM 17 is only a guess for an 8-bit card.
+
 **Version 2 works on a real CPU 86/87** (15 MHz crystal, so 5 MHz, no 8087), started from a DISK 1A with two RAM 21s and the System Support 1 memory on. It showed both RAM 21s as 16-bit and the System Support 1 memory as 8-bit. It found a bad chip in the second RAM 21, the same one that the CPU 8085/88 version names, and stopped after that pass. In a later run, both RAM 21s passed twice without errors.
 
-**Not tried yet on real hardware:** an 8-bit memory card, or a RAM 16, 22 or 23. Those cards, and other faults, have only been tried in an emulator that starts from the real DISK 1A boot EPROM (291B).
+**Not tried yet on real hardware:** an 8-bit memory card, or a RAM 16, 20, 22 or 23. Those cards, and other faults, have only been tried in an emulator that starts from the real DISK 1A boot EPROM (291B).
 
 ## What it needs, and what it can't do
 
@@ -33,9 +35,9 @@ A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs 
 
 | File | What it is |
 |---|---|
-| `S100_MEM86_v2.img` | The boot disk. 625920 bytes, CRC32 `0824E9D7` |
-| `loader_v2.asm` | Source of the boot loader on track 0, for NASM |
-| `s100_mem86_v2.asm` | Source of the test, for NASM |
+| `S100_MEM86_v3.img` | The boot disk. 625920 bytes, CRC32 `A3419C8E` |
+| `loader_v3.asm` | Source of the boot loader on track 0, for NASM |
+| `s100_mem86_v3.asm` | Source of the test, for NASM |
 | `build.py` | Builds the disk image |
 
 ## Setting up
@@ -88,6 +90,7 @@ Put a good card at 000000 and the card to test behind it.
 |---|---|---|
 | RAM 16 | 64K | 010000 or higher |
 | RAM 17 | 64K | 010000 or higher, not in global mode |
+| RAM 20 | 32K | 010000 or higher, not in global mode: S1 all ON, S2-1 to S2-5 OFF, S2-6 ON, U11 fitted, U6 and U10 empty. S3-1 is A16, and there OFF is 1 |
 | RAM 21 | 128K | **020000** or higher, because it moves only in 128K steps: S1-1 to S1-6 ON, S1-7 OFF |
 | RAM 22 | 256K | 040000 or higher, because it moves only in 256K steps |
 | RAM 23 | 64K or 128K | A multiple of its size |
@@ -99,9 +102,9 @@ A card that ignores A16 to A23 can't share the bus with the good card. Test it w
 Switch on, or press reset, with the disk in the drive. This is a run on the real card with two RAM 21s and the System Support 1 memory on:
 
 ```
-CPU 86/87 boot disk v2: loading the memory test
+CPU 86/87 boot disk v3: loading the memory test
 
-CPU 86/87 S-100 memory test v2
+CPU 86/87 S-100 memory test v3
 Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU8086_RAM_TEST
 
 Looking for memory, one dot = 64K:   ................
@@ -113,7 +116,7 @@ Memory map, one character = 2K: + memory, . nothing, P this program, S System Su
  020000  ++++++++ ++++++++ ++++++++ ++++++++  16-bit 2.63 us/word
  030000  ++++++++ ++++++++ ++++++++ ++++++++  16-bit 2.64 us/word
  0F0000  ........ ........ ........ ......SS   8-bit 4.04 us/word
-240K to test (RAM 16, 17: 64K each, RAM 21: 128K, RAM 22: 256K, RAM 23: 64K or 128K)
+240K to test (RAM 16, 17: 64K each, 20: 32K, 21: 128K, 22: 256K, 23: 64K or 128K)
 The program needs the 16K marked P. To test those, swap the cards.
 
 Testing. Any key stops and shows the menu.
@@ -129,7 +132,7 @@ Pass 1 OK
 
 **Compare the map with your cards first.** Memory that doesn't answer at all can't be tested, so a card that comes up short is a fault even if the pass says OK.
 
-- **RAM 16, 21, 22 and 23 should show `16-bit`,** the RAM 17 `8-bit`. A 16-bit card that shows `8-bit` doesn't answer with SIXTN*, or the CPU card doesn't see it.
+- **RAM 16, 21, 22 and 23 should show `16-bit`,** the RAM 17 and RAM 20 `8-bit`. A 16-bit card that shows `8-bit` doesn't answer with SIXTN*, or the CPU card doesn't see it.
 - **The time per word** should be near 2.6 us for a 16-bit card with a 5 MHz CPU (15 MHz crystal), and near 1.6 us at 8 MHz. An 8-bit card is slower.
 - `S` means that memory answers only in the last 4K of that 64K, which is where the System Support 1 has its RAM. It is shown but not tested.
 
@@ -151,7 +154,8 @@ The memory of the two suspects, 030000 to 037FFF, then passed twice when it was 
 - **A line without `?` is a bad chip.** Change those first, then test again.
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
 - **If the test can't tell which card it is,** it lists only data bits and addresses. Press **T** and choose your card to get the names of the chips.
-- **Every 8-bit card is taken for a RAM 17.** For other makes, press T and choose **7** (generic).
+- **Every 8-bit card is taken for a RAM 17.** For a RAM 20 press T and choose **8**, for other makes **7** (generic).
+- **For a RAM 20** the test also asks where the card starts. Type the hex digit that S2-1 to S2-4 are set to, for example 0 for 010000 or 8 for 018000. More in the [CPU 286 readme](../CPU286_RAM_TEST#check-the-card-type).
 
 ### Other makes of card
 
