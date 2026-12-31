@@ -13,7 +13,7 @@ A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs 
 
 ## Status
 
-**Version 3 has only run in the emulator so far.** It adds the RAM 20: press **T**, then **8**. It also says that RAM 17 is only a guess for an 8-bit card.
+**Version 4 has only run in the emulator so far.** Since version 2 it has the RAM 20 (press **T**, then **3**), and new keys in the card menu: the CompuPro cards in order, then generic, which is also Enter. It also says that RAM 17 is only a guess for an 8-bit card.
 
 **Version 2 works on a real CPU 86/87** (15 MHz crystal, so 5 MHz, no 8087), started from a DISK 1A with two RAM 21s and the System Support 1 memory on. It showed both RAM 21s as 16-bit and the System Support 1 memory as 8-bit. It found a bad chip in the second RAM 21, the same one that the CPU 8085/88 version names, and stopped after that pass. In a later run, both RAM 21s passed twice without errors.
 
@@ -35,9 +35,9 @@ A boot disk that turns a CompuPro CPU 86/87 into a memory card tester. It needs 
 
 | File | What it is |
 |---|---|
-| `S100_MEM86_v3.img` | The boot disk. 625920 bytes, CRC32 `A3419C8E` |
-| `loader_v3.asm` | Source of the boot loader on track 0, for NASM |
-| `s100_mem86_v3.asm` | Source of the test, for NASM |
+| `S100_MEM86_v4.img` | The boot disk. 625920 bytes, CRC32 `2519650C` |
+| `loader_v4.asm` | Source of the boot loader on track 0, for NASM |
+| `s100_mem86_v4.asm` | Source of the test, for NASM |
 | `build.py` | Builds the disk image |
 
 ## Setting up
@@ -102,9 +102,9 @@ A card that ignores A16 to A23 can't share the bus with the good card. Test it w
 Switch on, or press reset, with the disk in the drive. This is a run on the real card with two RAM 21s and the System Support 1 memory on:
 
 ```
-CPU 86/87 boot disk v3: loading the memory test
+CPU 86/87 boot disk v4: loading the memory test
 
-CPU 86/87 S-100 memory test v3
+CPU 86/87 S-100 memory test v4
 Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU8086_RAM_TEST
 
 Looking for memory, one dot = 64K:   ................
@@ -140,7 +140,7 @@ The test repeats until you press a key or a pass has errors. After a pass with e
 
 ## When there are errors
 
-After a pass with errors you get a list of the bad chips. This is from an earlier run on the real card, with a bad chip in the second RAM 21, after pressing T and choosing 3 (RAM 21):
+After a pass with errors you get a list of the bad chips. This is from an earlier run on the real card, with a bad chip in the second RAM 21, after pressing T and choosing the RAM 21 (now key 4):
 
 ```
 Bad chips so far (? = only a suspect):
@@ -154,12 +154,12 @@ The memory of the two suspects, 030000 to 037FFF, then passed twice when it was 
 - **A line without `?` is a bad chip.** Change those first, then test again.
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
 - **If the test can't tell which card it is,** it lists only data bits and addresses. Press **T** and choose your card to get the names of the chips.
-- **Every 8-bit card is taken for a RAM 17.** For a RAM 20 press T and choose **8**, for other makes **7** (generic).
+- **Every 8-bit card is taken for a RAM 17.** For a RAM 20 press T and choose **3**, for other makes **8** or Enter (generic).
 - **For a RAM 20** the test also asks where the card starts. Type the hex digit that S2-1 to S2-4 are set to, for example 0 for 010000 or 8 for 018000. More in the [CPU 286 readme](../CPU286_RAM_TEST#check-the-card-type).
 
 ### Other makes of card
 
-With T and 7, the test asks for the size of a RAM chip: 1K, 2K, 4K, 8K or unknown. That is the number of addresses in one chip, for example 1 for a 2102, 2 for a 6116, 4 for a TMS4044 and 8 for a 6264. Then each bad chip has its own line. This is an emulated 8-bit card with two bad 4K x 1 chips:
+With T and then 8 or Enter, the test asks for the size of a RAM chip: 1K, 2K, 4K, 8K or unknown. That is the number of addresses in one chip, for example 1 for a 2102, 2 for a 6116, 4 for a TMS4044 and 8 for a 6264. Then each bad chip has its own line. This is an emulated 8-bit card with two bad 4K x 1 chips:
 
 ```
 Bad chips so far (? = only a suspect):
@@ -178,7 +178,7 @@ Bad chips so far (? = only a suspect):
 - `errors at` gives the lowest and the highest address that failed.
 - On a 16-bit card the line also says `even` (D0 to D7) or `odd` (D8 to D15). The chip then spans twice as many addresses, because every second one belongs to the other byte.
 - A chip with several data bits can take several lines with the same addresses.
-- To try another size, press T and 7 again. The errors found so far are kept.
+- To try another size, press T and 8 again. The errors found so far are kept.
 
 ### More help
 

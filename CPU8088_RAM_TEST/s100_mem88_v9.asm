@@ -1,5 +1,5 @@
 ; ============================================================================
-; S-100 memory test for the 8088 of a CompuPro CPU 8085/88                 v8
+; S-100 memory test for the 8088 of a CompuPro CPU 8085/88                 v9
 ; Made from the CPU 286 memory test v25, with the changes up to v29.
 ;
 ; Cards: CPU 8085/88, DISK 1A, System Support 1 at I/O 50h, 64 KB of good RAM at
@@ -234,10 +234,13 @@ menu:   mov     sp,TOP
         cmp     al,'M'
         jne     .m
         jmp     mapit
-.t:     SAY     '1 = RAM 16, 2 = RAM 17, 3 = RAM 21, 4 = RAM 22, 5 = RAM 23 64K, 6 = RAM 23 128K,',13,10
-        SAY     '7 = generic, 8 = RAM 20, 0 = go by the size: '
+.t:     SAY     '1 = RAM 16, 2 = RAM 17, 3 = RAM 20, 4 = RAM 21, 5 = RAM 22, 6 = RAM 23 64K,',13,10
+        SAY     '7 = RAM 23 128K, 8 or Enter = generic, 0 = go by the size: '
         call    .ask
-        cmp     al,8
+        cmp     al,(13-'0')&0FFh        ; Enter
+        jne     .t1
+        mov     al,8
+.t1:    cmp     al,8
         ja      .t
         mov     bx,cards
         cs xlatb
@@ -884,7 +887,7 @@ badchips:
         call    hex2
         jmp     hex4
 masks:  dw      -16,-8,-2,-1,-1,-8,-8,-2   ; 32K, 16K, 4K, 2K per chip
-cards:  db      0,3,4,1,2,6,7,5,8       ; key to type
+cards:  db      0,3,4,8,1,2,6,7,5       ; key to type
 
 bitnos: push    ax                      ; print the numbers of the bits in DL
         push    cx
@@ -2327,7 +2330,7 @@ pats:   dw      0,5555h,3333h,0F0Fh,00FFh
 patend:
 pics:   db      11h,50h, 20h,51h, 80h,51h, 1,51h, 0FFh,51h      ; master, slave on IR7
         db      11h,52h, 28h,53h, 7,53h, 1,53h, 0FFh,53h        ; slave
-hello:  db      13,10,13,10,'S-100 memory test for the 8088, v8',13,10
+hello:  db      13,10,13,10,'S-100 memory test for the 8088, v9',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100',13,10,0
 mload:  db      13,10,'The program is damaged: bad load or bad RAM at 001000-003FFF. Sum',0
 mnoram: db      13,10,'No good RAM at 000800-000FFF, wrong at',0

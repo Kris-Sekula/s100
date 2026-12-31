@@ -7,7 +7,7 @@ A pair of 2764 EPROMs that turns a CompuPro CPU 286 into a memory card tester. I
 - **Output:** a serial terminal on the System Support 1
 
 ```
-CPU 286 S-100 memory test v30
+CPU 286 S-100 memory test v31
 Project details: https://github.com/Kris-Sekula/s100/tree/main/CPU286_RAM_TEST
 
 Looking for memory, one dot = 1 MB:   ................
@@ -32,7 +32,8 @@ Pass 1 OK
 | | Real hardware | Emulator |
 |---|---|---|
 | v16 to v19, v22, v25, v27 to v29 | Work | Work |
-| **v30 (this folder)** | **Works**, tested with a RAM 20 with bad memory. No error-free pass reported yet | Works |
+| v30 | Works, tested with a RAM 20 with bad memory. No error-free pass reported yet | Works |
+| **v31 (this folder)** | **Not run yet.** Only the menu of key T differs from v30 | Works |
 
 | Card | Tested on real hardware |
 |---|---|
@@ -42,14 +43,17 @@ Pass 1 OK
 | RAM 20 | Yes, one card with bad memory. The chip names follow the manual, and no repair has confirmed them yet |
 | RAM 23 | No, only in the emulator. The chip names are unconfirmed |
 
-**What changed since v29**
-- **RAM 20:** press **T**, then **8**, and the list names the row and the bit.
+**What changed since v30**
+- **New keys in the card menu:** the CompuPro cards come first, in order, and generic is last. For generic you can also just press Enter. So 3 is now the RAM 20, 4 the RAM 21, 5 the RAM 22, 6 and 7 the RAM 23, and 8 generic.
+
+**What changed from v29 to v30**
+- **RAM 20:** press **T**, then **3**, and the list names the row and the bit.
 - **Hint for 8-bit cards:** the program takes every 8-bit card for a RAM 17. It now says that this is only a guess.
 - **Better inverted patterns:** on every second round, *bytes*, *moves* and *All together* use inverted values. Before, that left the even bytes unchanged.
 - **Generic list:** an 8-bit and a 16-bit card next to each other no longer share a line.
 
 **What changed from v27 to v29**
-- **One line per chip on other cards:** for a generic card (**T**, then **7**) the test asks for the size of a RAM chip. The list then has one line for each bad chip, with the addresses that chip holds and its data bit. Without the size it has one line for each data bit and range.
+- **One line per chip on other cards:** for a generic card (**T**, then **8** or Enter) the test asks for the size of a RAM chip. The list then has one line for each bad chip, with the addresses that chip holds and its data bit. Without the size it has one line for each data bit and range.
 - **Sorted lists:** all lists of bad chips are sorted by address.
 - **Stops after errors:** after a pass with errors the test stops at the menu, with the complete list of bad chips. A pass without errors starts the next one, as before.
 - **Progress dots:** looking for memory and checking for repeats now show one dot for each MB. The check for repeats is also about three times as fast. On cards that ignore A16 to A23 it used to be a long silence.
@@ -61,9 +65,9 @@ Pass 1 OK
 
 | File | What it is |
 |---|---|
-| `CPU286_U25_EVEN_2764_MEM_v30.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `CB52F2DB` |
-| `CPU286_U26_ODD_2764_MEM_v30.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `D0E63A71` |
-| `cpu286_mem_test_v30.asm` | Source, for NASM |
+| `CPU286_U25_EVEN_2764_MEM_v31.BIN` | EPROM for U25, even bytes. 8192 bytes, CRC32 `B6AFBF79` |
+| `CPU286_U26_ODD_2764_MEM_v31.BIN` | EPROM for U26, odd bytes. 8192 bytes, CRC32 `E88B7FFD` |
+| `cpu286_mem_test_v31.asm` | Source, for NASM |
 | `build.py` | Packs the texts and builds both images |
 
 The 2764 is the smallest supported EPROM. It has 28 pins, like the sockets, so it fills the socket. Line up the notch of the chip with the notch of the socket. For a larger 28-pin EPROM, repeat the image until the chip is full: twice for a 27128, 8 times for a 27C512 or W27C512.
@@ -208,11 +212,11 @@ The program can't see which 16-bit card is in, so it goes by the size of each bl
 
 Every 8-bit card is taken for a RAM 17, also a RAM 20.
 
-To choose the card yourself, stop the test with any key and press **T**. Then press one more key, without Enter:
+To choose the card yourself, stop the test with any key and press **T**. Then press one more key. No Enter is needed after it:
 
 ```
-1 = RAM 16, 2 = RAM 17, 3 = RAM 21, 4 = RAM 22, 5 = RAM 23 64K, 6 = RAM 23 128K,
-7 = generic, 8 = RAM 20, 0 = go by the size:
+1 = RAM 16, 2 = RAM 17, 3 = RAM 20, 4 = RAM 21, 5 = RAM 22, 6 = RAM 23 64K,
+7 = RAM 23 128K, 8 or Enter = generic, 0 = go by the size:
 ```
 
 The list comes back at once in the new form, and `G` goes on with the test. The errors found so far are kept. The choice stays until the next reset. You need it for:
@@ -221,9 +225,9 @@ The list comes back at once in the new form, and `G` goes on with the test. The 
 - **A RAM 23,** always. It has the same size as a RAM 16 or a RAM 21.
 - **Two RAM 16s next to each other.** They look like a RAM 21.
 - **Two RAM 21s next to each other.** They can look like a RAM 22.
-- **Any card that isn't in the menu.** Choose **7**, or the program may give you chip names of a CompuPro card.
+- **Any card that isn't in the menu.** Press **8** or Enter, or the program may give you chip names of a CompuPro card.
 
-With 1 and 3 to 6, a RAM 17 in the same machine keeps its own names. With 2 and 7, the choice counts for all memory. With 8, it counts for all 8-bit memory, and 16-bit cards still go by the size.
+With 1 and 4 to 7, a RAM 17 in the same machine keeps its own names. With 2 and 8, the choice counts for all memory. With 3, it counts for all 8-bit memory, and 16-bit cards still go by the size.
 
 **RAM 20** also asks where the card starts, because its row 0 is always the first 4K of the card, wherever that is:
 
@@ -241,7 +245,7 @@ Bad chips so far (? = only a suspect):
 
 The chip to check first, with its socket, is bit 0 of row 0. The line with `?` is most likely a side effect of the block moves.
 
-Several RAM 20s get the right names together only if their digits are the same or 8 apart, such as 0 and 8. Otherwise press **T** and **8** again for each card, and read only the lines of that card.
+Several RAM 20s get the right names together only if their digits are the same or 8 apart, such as 0 and 8. Otherwise press **T** and **3** again for each card, and read only the lines of that card.
 
 **Generic** also asks for the size of a RAM chip:
 
@@ -270,7 +274,7 @@ Bad chips so far (? = only a suspect):
 - The card's manual tells you which chip holds those addresses and that data bit.
 - A chip with several data bits can take several lines with the same addresses. If all 8 bits are bad there, it is one line with `all bits`.
 - On a 16-bit card the line also says `even` (D0 to D7) or `odd` (D8 to D15). The chip then spans twice as many addresses, because every second one belongs to the other byte.
-- To try another size, press **T** and **7** again. The errors found so far are kept.
+- To try another size, press **T** and **8** again. The errors found so far are kept.
 - The size counts from address 0, so the card must start at a multiple of its chip size.
 
 **With 0 (unknown)** each line is one data bit, with the 2K pieces where it is bad. For example:
@@ -392,7 +396,7 @@ Address lines that make no difference: A16 A17 A18 A19 A20 A21 A22 A23
 INCOMPLETE: the map has gaps or repeats. Missing memory was not tested.
 ```
 
-It stopped after the first pass, with 23435 errors. After **T**, **7** and **4** it gave the list shown under *Check the card type*. The chip to change first is bit 6 of 009000 to 009FFF. The two lines with `?` are most likely side effects, because the block moves copy data between that chip and those two. A new chip there cured those errors, and the `?` lines went away with them.
+It stopped after the first pass, with 23435 errors. After **T**, **7** and **4** (now **T**, **8** and **4**) it gave the list shown under *Check the card type*. The chip to change first is bit 6 of 009000 to 009FFF. The two lines with `?` are most likely side effects, because the block moves copy data between that chip and those two. A new chip there cured those errors, and the `?` lines went away with them.
 
 ### Errors in the block moves
 
@@ -436,4 +440,4 @@ You need [NASM](https://www.nasm.us/) and Python 3.
 python3 build.py
 ```
 
-It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. The script packs the texts, because the program doesn't fit without that. 186 bytes are free in the first half and 31 in the second.
+It writes both `.BIN` files and prints their CRC32s, which should match the table under *Files*. The script packs the texts, because the program doesn't fit without that. 175 bytes are free in the first half and 30 in the second.

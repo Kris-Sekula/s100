@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds S100_MEM86_v3.img, the S-100 memory test for the CPU 86/87, as a boot disk.
+"""Builds S100_MEM86_v4.img, the S-100 memory test for the CPU 86/87, as a boot disk.
 Needs NASM (https://www.nasm.us); set the variable NASM if it isn't in the PATH.
 
 Disk: 8" SSDD CompuPro layout, 625920 bytes: track 0 = 26 x 128 bytes FM (the loader),
@@ -8,7 +8,7 @@ format in FlashFloppy's IMG.CFG.
 """
 import os, shutil, subprocess, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
-V = 'v3'
+V = 'v4'
 
 def asm(name):
     nasm = os.environ.get('NASM') or shutil.which('nasm') or os.path.expanduser('~/NASM/nasm.exe')

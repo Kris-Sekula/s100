@@ -26,7 +26,7 @@ A boot disk that turns a CompuPro CPU 8085/88 into a memory card tester. It need
 
 ## Status
 
-**Version 8 has only run in the emulator so far.** It adds the RAM 20.
+**Version 9 has only run in the emulator so far.** Since version 7 it has the RAM 20, and new keys in the card menu: the CompuPro cards in order, then generic, which is also Enter.
 
 Version 7 works on real hardware, where two good RAM 21s passed. Its new list of bad chips has only been checked in simulation so far. Version 6 found a known bad chip in a RAM 21 on real hardware and named it. The other cards haven't been tried with the 8088 yet, see the [CPU 286 version](../CPU286_RAM_TEST) for what was tested there.
 
@@ -34,8 +34,8 @@ Version 7 works on real hardware, where two good RAM 21s passed. Its new list of
 
 | File | What it is |
 |---|---|
-| `S100_MEM88_v8.img` | The boot disk. 625920 bytes, CRC32 `C5EC4ADC` |
-| `s100_mem88_v8.asm` | Source of the test for the 8088, for NASM |
+| `S100_MEM88_v9.img` | The boot disk. 625920 bytes, CRC32 `8728B2C3` |
+| `s100_mem88_v9.asm` | Source of the test for the 8088, for NASM |
 | `build.py` | The 8085 loader, and the program that builds the disk image |
 
 ## Setting up
@@ -137,7 +137,7 @@ At the end of a pass with errors the test stops and lists the bad chips. For the
 
 ### CompuPro cards
 
-Choose the card by its number, for example 3 for a RAM 21. This is a RAM 21 with a known bad chip in row B3, BIT 7:
+Choose the card by its number, for example 4 for a RAM 21. This is a RAM 21 with a known bad chip in row B3, BIT 7:
 
 ```
 Bad chips so far (? = only a suspect):
@@ -150,11 +150,11 @@ Bad chips so far (? = only a suspect):
 - **A line with `?`** is only a suspect. A block copy went wrong, and the program can't tell whether the source or the copy is to blame.
 - `even` is the byte at even addresses, `odd` the byte at odd addresses.
 
-**For a RAM 20** press **8**. The test then asks where the card starts. Type the hex digit that S2-1 to S2-4 are set to, for example 0 for 010000 or 8 for 018000. The list gives the row and the bit, as they are marked on the board. The choice counts for all memory, so read only the lines of the RAM 20. More in the [CPU 286 readme](../CPU286_RAM_TEST#check-the-card-type).
+**For a RAM 20** press **3**. The test then asks where the card starts. Type the hex digit that S2-1 to S2-4 are set to, for example 0 for 010000 or 8 for 018000. The list gives the row and the bit, as they are marked on the board. The choice counts for all memory, so read only the lines of the RAM 20. More in the [CPU 286 readme](../CPU286_RAM_TEST#check-the-card-type).
 
 ### Other makes
 
-Choose **7** (generic). The test asks two questions:
+Press **8** or Enter (generic). The test asks two questions:
 
 ```
 Data width of the card: 1 = 8 bits, 2 = 16 bits:

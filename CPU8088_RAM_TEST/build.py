@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds S100_MEM88_v8.img, the S-100 memory test for the CPU 8085/88, as a boot disk.
+"""Builds S100_MEM88_v9.img, the S-100 memory test for the CPU 8085/88, as a boot disk.
 Needs NASM (https://www.nasm.us); set the variable NASM if it isn't in the PATH.
 
 Disk: 8" SSDD CompuPro layout, 625920 bytes: track 0 = 26 x 128 bytes FM, tracks 1-76 =
@@ -97,7 +97,7 @@ def loader():
     L('sense'); a(0, 1, 0x08)
     L('res'); a.pc += 1; L('res+'); a.pc += 1; L('res++'); a.pc += 6
     L('jmp88'); a(JMP88)
-    L('m_load'); a(b"\r\n\nCPU 8085/88 boot disk v8: loading the memory test for the 8088\0")
+    L('m_load'); a(b"\r\n\nCPU 8085/88 boot disk v9: loading the memory test for the 8088\0")
     L('m_bad'); a(b"\r\nDisk read error, FDC result:\0")
     L('m_dead'); a(b"\r\nThe floppy controller does not answer: \0")
     assert a.pc <= 0x400, hex(a.pc)
@@ -108,7 +108,7 @@ def loader():
 def program():
     nasm = os.environ.get('NASM') or shutil.which('nasm') or os.path.expanduser('~/NASM/nasm.exe')
     out = os.path.join(HERE, 'tmp.bin')
-    subprocess.run([nasm, '-f', 'bin', os.path.join(HERE, 's100_mem88_v8.asm'), '-o', out], check=True)
+    subprocess.run([nasm, '-f', 'bin', os.path.join(HERE, 's100_mem88_v9.asm'), '-o', out], check=True)
     with open(out, 'rb') as f: d = bytearray(f.read())
     os.remove(out)
     assert len(d) % 2 == 0 and int.from_bytes(d[3:5], 'little') == len(d) <= 0x3000, len(d)
@@ -129,5 +129,5 @@ def image():
 
 if __name__ == '__main__':
     img = image()
-    with open(os.path.join(HERE, 'S100_MEM88_v8.img'), 'wb') as f: f.write(img)
-    print(f'S100_MEM88_v8.img  {len(img)} bytes  crc32 {zlib.crc32(img):08X}')
+    with open(os.path.join(HERE, 'S100_MEM88_v9.img'), 'wb') as f: f.write(img)
+    print(f'S100_MEM88_v9.img  {len(img)} bytes  crc32 {zlib.crc32(img):08X}')

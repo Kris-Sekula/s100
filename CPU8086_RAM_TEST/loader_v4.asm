@@ -1,5 +1,5 @@
 ; ============================================================================
-; Boot loader for the CompuPro CPU 86/87 memory test: track 0 of the disk      v3
+; Boot loader for the CompuPro CPU 86/87 memory test: track 0 of the disk      v4
 ;
 ; Boot routine 4 of the DISK 1A reads track 0 to 000200h, copies it to 000100h, turns
 ; the boot EPROM off and goes on at 0000:0100. This loads tracks 1 and 2 (16 KB, the
@@ -197,7 +197,7 @@ track2: db      3, 0Fh,0,2
         db      9, 46h,0,2,0,1,3,8,35h,0FFh
 sense:  db      1, 08h
 res:    times   8 db 0
-mload:  db      13,10,10,'CPU 86/87 boot disk v3: loading the memory test',0
+mload:  db      13,10,10,'CPU 86/87 boot disk v4: loading the memory test',0
 mbad:   db      13,10,'Disk read error, FDC result:',0
 mram:   db      13,10,'Loaded, but it reads back wrong: bad or no RAM at 001000-003FFF',0
 mdead:  db      13,10,'The floppy controller does not answer: ',0
