@@ -32,14 +32,14 @@ Pass 1 OK
 | | Real hardware | Emulator |
 |---|---|---|
 | v16 to v19, v22, v25, v27 to v29 | Work | Work |
-| **v30 (this folder)** | **Not run yet** | Works |
+| **v30 (this folder)** | **Works**, tested with a RAM 20 with bad memory. No error-free pass reported yet | Works |
 
 | Card | Tested on real hardware |
 |---|---|
 | RAM 16, RAM 21, RAM 22 | Yes, with earlier versions |
 | Generic list, for other cards | Yes, with two 8-bit cards: an IMS 8K and a 32K card |
 | RAM 17 | Not reported yet |
-| RAM 20 | No, only in the emulator. The chip names follow the manual |
+| RAM 20 | Yes, one card with bad memory. The chip names follow the manual, and no repair has confirmed them yet |
 | RAM 23 | No, only in the emulator. The chip names are unconfirmed |
 
 **What changed since v29**
@@ -231,12 +231,15 @@ With 1 and 3 to 6, a RAM 17 in the same machine keeps its own names. With 2 and 
 The RAM 20 starts at (0 = 0000, 8 = 8000, F = F000):
 ```
 
-Type the hex digit that S2-1 to S2-4 are set to. This is an emulated RAM 20 at 018000 with a bad chip:
+Type the hex digit that S2-1 to S2-4 are set to. This is a real run with a RAM 20 at 040000, digit 0:
 
 ```
 Bad chips so far (? = only a suspect):
- RAM 20: row 3, bit 5  (01B000-01BFFF)
+ RAM 20: row 0, bit 0  (040000-040FFF)
+?RAM 20: row 4, bit 0  (044000-044FFF)
 ```
+
+The chip to check first, with its socket, is bit 0 of row 0. The line with `?` is most likely a side effect of the block moves.
 
 Several RAM 20s get the right names together only if their digits are the same or 8 apart, such as 0 and 8. Otherwise press **T** and **8** again for each card, and read only the lines of that card.
 
