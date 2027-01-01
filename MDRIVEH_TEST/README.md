@@ -7,28 +7,29 @@ There is one disk for each CPU card. The test is the same on all three.
 | CPU card | Disk image | CRC32 | Status |
 |---|---|---|---|
 | CPU 8085/88 | `S100_MDRV88_v3.img` | `33C4C73A` | Works on real hardware |
-| CPU 86/87 | `S100_MDRV86_v3.img` | `17E3DF1D` | Only tried in an emulator |
-| CPU 286 | `S100_MDRV286_v3.img` | `5EE31FF1` | Only tried in an emulator |
+| CPU 86/87 | `S100_MDRV86_v3.img` | `17E3DF1D` | Works on real hardware |
+| CPU 286 | `S100_MDRV286_v3.img` | `5EE31FF1` | Works on real hardware |
 
 ## Status
 
-These runs were on a real CPU 8085/88. Version 2 passed both boards without errors:
+Real runs so far. The 197C has 64 x 41256, so 2 MB:
 
-| Board | Detected as | Time for a pass |
-|---|---|---|
-| 197B | 512K, 197B | 2 min 10 s |
-| 197C with 64 x 41256 | 2048K, 197C with 64 chips of 256K | 8 min 11 s |
+| CPU card | Board | Result | Time for a pass |
+|---|---|---|---|
+| CPU 8085/88 | 197B, 512K | Three passes without errors (v2) | 2 min 10 s |
+| CPU 8085/88 | 197C | Two passes without errors (v2) | 8 min 11 s |
+| CPU 8085/88 | 197C with one chip removed | Names the right chip and no other (v3) | |
+| CPU 86/87 | 197C with one chip removed | Names the right chip and no other (v3) | 9 min 22 s, with errors |
+| CPU 286 | 197C | Two passes without errors (v3) | 4 min 50 s |
 
-Each 64K takes 13 seconds. In a blind test with one chip pulled from the 197C, versions 2 and 3 both named the right chip, row 3, bit 5, and no other. Version 2 also gave a false warning about the address counter, which is gone in version 3.
-
-Tried only in an emulator: single bad cells, lost data, faults of the address lines and the counter, a 197C with 16 chips or with 4164s, and several boards at once.
-
-This is the end of that run with version 3:
+For the first run with a chip removed, the program was not told which one. This is what it printed:
 
 ```
 Bad chips:
  Board 1, row 3, bit 5   0C0000-0FFFFF
 ```
+
+Tried only in an emulator: single bad cells, lost data, faults of the address lines and the counter, a 197C with 16 chips or with 4164s, and several boards at once.
 
 ## What it needs
 
