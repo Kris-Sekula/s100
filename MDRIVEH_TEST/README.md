@@ -11,9 +11,16 @@ Version 2 works on real hardware. Both boards passed without errors:
 | 197B | 512K, 197B | 2 min 10 s |
 | 197C with 64 x 41256 | 2048K, 197C with 64 chips of 256K | 8 min 11 s |
 
-Each 64K takes 13 seconds. In a blind test with one chip pulled from the 197C, version 2 named one chip, row 3, bit 5. It also gave a false warning about the address counter, which version 3 no longer does. Version 3 has run only in an emulator so far.
+Each 64K takes 13 seconds. In a blind test with one chip pulled from the 197C, versions 2 and 3 both named one chip, row 3, bit 5. Version 2 also gave a false warning about the address counter, which is gone in version 3.
 
 Tried only in an emulator: single bad cells, lost data, faults of the address lines and the counter, a 197C with 16 chips or with 4164s, and several boards at once.
+
+This is the end of that run with version 3:
+
+```
+Bad chips:
+ Board 1, row 3, bit 5   0C0000-0FFFFF
+```
 
 ## What it needs
 
