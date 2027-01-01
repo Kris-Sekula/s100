@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Builds S100_MDRV88_v3.img, the M-Drive/H test for the CPU 8085/88, as a boot disk.
+"""Builds the M-Drive/H test as boot disks for the CPU 8085/88, CPU 86/87 and CPU 286:
+S100_MDRV88_v3.img, S100_MDRV86_v3.img and S100_MDRV286_v3.img.
 Needs NASM (https://www.nasm.us); set the variable NASM if it isn't in the PATH.
 
 Disk: 8" SSDD CompuPro layout, 625920 bytes: track 0 = 26 x 128 bytes FM, tracks 1-76 =
 8 x 1024 bytes MFM. The size selects the format in FlashFloppy's IMG.CFG.
 
-The DISK 1A boot EPROM loads track 0 to 000100 and jumps there on the 8085. The code
+CPU 86/87 and CPU 286: track 0 is loader86_v3.asm.
+
+CPU 8085/88: the DISK 1A boot EPROM loads track 0 to 000100 and jumps there on the 8085. The code
 below loads tracks 1 and 2 (the program for the 8088) to 001000-004FFF, puts a jump to it
 where the 8088 will start, and swaps the processors. The 8088 starts at 0FFFF0:
   - RAM there: the DISK 1A writes the jump there by DMA, as part of sector 26
@@ -105,28 +108,32 @@ def loader():
     a.pc = 0xDF0; a(JMP88)
     return a.link()
 
-def program():
+def asm(name, cpu):
     nasm = os.environ.get('NASM') or shutil.which('nasm') or os.path.expanduser('~/NASM/nasm.exe')
     out = os.path.join(HERE, 'tmp.bin')
-    subprocess.run([nasm, '-f', 'bin', os.path.join(HERE, 's100_mdrv88_v3.asm'), '-o', out], check=True)
+    subprocess.run([nasm, '-f', 'bin', f'-dCPU={cpu}', os.path.join(HERE, name), '-o', out], check=True)
     with open(out, 'rb') as f: d = bytearray(f.read())
     os.remove(out)
-    assert len(d) % 2 == 0 and int.from_bytes(d[3:5], 'little') == len(d) <= 0x3000, len(d)
     return d
 
-def fix(d):                     # the word at offset 6 makes the sum of all words 0
-    assert d[6:8] == b'\0\0'
+def program(cpu):
+    d = asm('s100_mdrive_v3.asm', cpu)
+    assert len(d) % 2 == 0 and int.from_bytes(d[3:5], 'little') == len(d) <= 0x3000, len(d)
+    assert d[6:8] == b'\0\0'    # the word at offset 6 makes the sum of all words 0
     w = sum(int.from_bytes(d[i:i+2], 'little') for i in range(0, len(d), 2))
     d[6:8] = (-w & 0xFFFF).to_bytes(2, 'little')
     return bytes(d)
 
-def image():
-    p = fix(program())
-    img = loader() + p + bytes(16384-len(p)) + b'\xE5'*(74*8192)
+def image(cpu):
+    t0 = loader() if cpu == 88 else bytes(asm('loader86_v3.asm', cpu))
+    assert len(t0) == T0
+    p = program(cpu)
+    img = t0 + p + bytes(16384-len(p)) + b'\xE5'*(74*8192)
     assert len(img) == 625920
     return img
 
 if __name__ == '__main__':
-    img = image()
-    with open(os.path.join(HERE, 'S100_MDRV88_v3.img'), 'wb') as f: f.write(img)
-    print(f'S100_MDRV88_v3.img  {len(img)} bytes  crc32 {zlib.crc32(img):08X}')
+    for cpu in (88, 86, 286):
+        img, name = image(cpu), f'S100_MDRV{cpu}_v3.img'
+        with open(os.path.join(HERE, name), 'wb') as f: f.write(img)
+        print(f'{name}  {len(img)} bytes  crc32 {zlib.crc32(img):08X}')
