@@ -4,7 +4,14 @@ A boot disk that finds CompuPro M-Drive/H boards (197B and 197C), tests every by
 
 ## Status
 
-Version 2 works on a real 197B: three passes over all 512K without errors, at 13 seconds for each 64K and a little over 2 minutes for a pass. It has found bad chips and other faults only in an emulator so far. No 197C has been tried yet.
+Version 2 works on real hardware. Both boards passed without errors:
+
+| Board | Detected as | Time for a pass |
+|---|---|---|
+| 197B | 512K, 197B | 2 min 10 s |
+| 197C with 64 x 41256 | 2048K, 197C with 64 chips of 256K | 8 min 11 s |
+
+Each 64K takes 13 seconds. Bad chips and other faults have been found only in an emulator so far, because both boards are good. A 197C with 16 chips or with 4164s, and several boards at once, have also been tried only there.
 
 ## What it needs
 
