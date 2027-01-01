@@ -1,5 +1,5 @@
 ; ============================================================================
-; CompuPro M-Drive/H test for the 8088 of a CompuPro CPU 8085/88           v1
+; CompuPro M-Drive/H test for the 8088 of a CompuPro CPU 8085/88           v2
 ; Made from the CPU 8085/88 memory test v7.
 ;
 ; Cards: CPU 8085/88, DISK 1A, System Support 1 at I/O 50h with RAM at 0FF000h, good RAM
@@ -36,6 +36,8 @@ USTAT   equ     5Dh
 UMODE   equ     5Eh
 UCMD    equ     5Fh
 CKPT    equ     80h
+CLK     equ     54h                     ; SS1 8253 counter 0, 2 MHz
+CLKC    equ     57h
 FMOTOR  equ     0C3h                    ; DISK 1A: 0 = boot EPROM and motors off
 
 WSEG    equ     80h                     ; segment of the variables, 000800h
@@ -75,6 +77,14 @@ nrow    resb    1                       ; rows with memory
 call_   resw    1                       ; for boards
 unitcb  resw    1                       ; for units
         alignb  2
+quick   resb    1                       ; 1 = without the tests of every byte
+lineerr resb    1                       ; 1 = address lines or counter bad
+tmpbad  resb    1                       ; bad bits of a slot in the fill test
+rown    resb    1                       ; row printed last
+back    resb    1                       ; march background
+        alignb  2
+errs    resw    1                       ; errors in this slot
+slips   resw    1                       ; bytes wrong in a row but right on their own
 WEND:
 TOP     equ     7F8h
 
@@ -190,6 +200,11 @@ start:  cli
         mov     dl,ah
         out     dx,al
         loop    .pic
+        mov     al,34h                  ; 8253 counter 0 free running
+        out     CLKC,al
+        xor     al,al
+        out     CLK,al
+        out     CLK,al
         mov     dx,WSEG                 ; the variables and the buffer need good RAM
         mov     bp,.f1
         jmp     wstest
@@ -264,10 +279,44 @@ passes: mov     word [passn],0
         mov     bx,tcarry
         call    each
         call    judge
+        cmp     byte [quick],0
+        je      .full
         cmp     byte [wrong],0
         jne     menu
         SAY     ': OK',13,10
         jmp     .p
+.full:  cmp     byte [lineerr],0        ; the rest would only blame good chips
+        jne     menu
+        cmp     byte [wrong],0
+        jne     .f1
+        SAY     ': OK',13,10
+.f1:    mov     word [slips],0
+        mov     bx,march
+        call    each
+        call    together
+        cmp     word [slips],0
+        je      .f2
+        mov     byte [wrong],1
+.f2:    mov     bx,bad
+        mov     cx,256
+.f3:    cmp     byte [bx],0
+        je      .f4
+        mov     byte [wrong],1
+.f4:    inc     bx
+        loop    .f3
+        SAY     'Pass '
+        mov     ax,[passn]
+        call    decw
+        cmp     byte [wrong],0
+        jne     .f5
+        SAY     ' OK',13,10
+        jmp     .p
+.f5:    SAY     ' ERRORS',13,10
+        jmp     menu
+
+halt:   in      al,UDATA
+        SAY     ' stopped',13,10
+        jmp     menu
 
 ; call BX for every slot with memory, AL = slot
 each:   xor     ax,ax
@@ -285,9 +334,7 @@ each:   xor     ax,ax
         test    al,2
         pop     ax
         jz      .n
-        in      al,UDATA
-        SAY     ' stopped',13,10
-        jmp     menu
+        jmp     halt
 .n:     inc     al
         jnz     .s
         ret
@@ -296,7 +343,7 @@ each:   xor     ax,ax
 menu:   mov     sp,TOP
         cld
         call    chips
-.m:     SAY     13,10,'G = go, S = look for the boards again, T = type of board',13,10
+.m:     SAY     13,10,'G = go, Q = quick tests only, S = look for the boards again, T = type of board',13,10
         SAY     'P = port, L = loop on an address',13,10,'> '
         call    getkey
         push    ax
@@ -306,6 +353,8 @@ menu:   mov     sp,TOP
         and     al,5Fh
         cmp     al,'G'
         je      .g
+        cmp     al,'Q'
+        je      .q
         cmp     al,'S'
         je      .s
         cmp     al,'T'
@@ -316,7 +365,11 @@ menu:   mov     sp,TOP
         jne     .m
         jmp     .l
 .s:     jmp     again
-.g:     cmp     word [nown],0
+.q:     mov     al,1
+        jmp     short .g1
+.g:     mov     al,0
+.g1:    mov     [quick],al
+        cmp     word [nown],0
         je      .s
         call    clrbad
         jmp     passes
@@ -948,6 +1001,7 @@ brow:   push    ax
         je      .r
         or      al,6                    ; 16 chips: bit 18, rows 6 and 7
 .r:     and     al,7
+        mov     [rown],al
         call    hex1
         pop     ax
         ret
@@ -1148,6 +1202,230 @@ tcarry: mov     bl,[slot]
         pop     dx
         ret
 
+; Every byte of the slot: march C-, each byte with its own address. AH = background, other
+; each pass. Up: write b. Up: read b, write ~b. Up: read ~b, write b. Down: the same two.
+; Up: read b
+march:  mov     bl,[slot]
+        mov     bh,0
+        mov     al,' '
+        call    putc
+        mov     al,bl
+        mov     ah,1
+        call    range
+        SAY     ': every byte'
+        mov     word [errs],0
+        mov     si,[passn]
+        dec     si
+        and     si,3
+        mov     al,[cs:si+backs]
+        mov     [back],al
+        mov     cl,[back]               ; write b
+        mov     dl,bl
+        xor     di,di
+.w:     mov     ax,di
+        call    setadr
+        mov     al,cl
+        call    wr
+        inc     di
+        jnz     .w
+        mov     ch,cl
+        not     ch
+        mov     bp,1
+        call    .pass
+        xchg    cl,ch
+        call    .pass
+        xchg    cl,ch
+        mov     bp,-1
+        dec     di                      ; FFFF
+        call    .pass
+        xchg    cl,ch
+        call    .pass
+        xchg    cl,ch
+        mov     ch,cl
+        mov     bp,1
+        inc     di
+        call    .pass
+        cmp     word [errs],0
+        jne     .bad
+        SAY     ' OK',13,10
+        ret
+.bad:   SAY     13,10,'  Errors: '
+        mov     ax,[errs]
+        call    decw
+        call    crlf
+        ret
+; all 64K from DI, step BP: read, compare with CL, write CH. BL = slot
+.pass:  mov     dx,[base]
+        xor     si,si
+.a:     inc     dx
+        mov     al,bl
+        out     dx,al
+        mov     ax,di
+        xchg    al,ah
+        out     dx,al
+        mov     al,ah
+        out     dx,al
+        dec     dx
+        in      al,dx
+        cmp     al,cl
+        jne     .e
+.b:     inc     dx
+        mov     al,bl
+        out     dx,al
+        mov     ax,di
+        xchg    al,ah
+        out     dx,al
+        mov     al,ah
+        out     dx,al
+        dec     dx
+        mov     al,ch
+        out     dx,al
+        add     di,bp
+        dec     si
+        test    si,0FFh
+        jnz     .a
+        in      al,USTAT
+        test    al,2
+        jnz     .key
+        or      si,si
+        jnz     .a
+        ret
+.key:   jmp     halt
+.e:     call    report
+        mov     ah,al
+        xor     ah,cl
+        or      [bad+bx],ah
+        jmp     .b
+
+; An error: BL:DI = address, CL = written, AL = read. Counts, and prints the first 3 of a slot
+report: push    ax
+        cmp     word [errs],0FFFFh
+        je      .n
+        inc     word [errs]
+.n:     cmp     word [errs],3
+        ja      .x
+        push    dx
+        mov     ah,al
+        SAY     13,10,'  '
+        mov     al,bl
+        call    hex2
+        mov     dx,di
+        call    hex4
+        SAY     ': wrote '
+        mov     al,cl
+        call    hex2
+        SAY     ', read '
+        mov     al,ah
+        call    hex2
+        pop     dx
+.x:     pop     ax
+        ret
+
+; All boards at once: fill everything with pseudo-random bytes in a row, leave the boards alone
+; for 10 s, so that only their refresh keeps the data, then read all of it in a row. Every
+; second pass has the bytes inverted
+together:
+        SAY     ' All together: write'
+        mov     bx,.fill
+        call    each
+        SAY     ', hold 10 s'
+        mov     cx,305                  ; times 32.8 ms
+        xor     bx,bx
+.h:     mov     al,0                    ; counts down, wraps every 65536
+        out     CLKC,al
+        in      al,CLK
+        mov     ah,al
+        in      al,CLK
+        xchg    al,ah
+        cmp     ax,bx
+        mov     bx,ax
+        jbe     .h1
+        dec     cx
+.h1:    in      al,USTAT
+        test    al,2
+        jnz     .key
+        or      cx,cx
+        jnz     .h
+        SAY     ', read'
+        mov     bx,.read
+        call    each
+        SAY     ': done',13,10
+        cmp     word [slips],0
+        je      .ok
+        SAY     ' Bytes that were wrong in a row, but not one by one: '
+        mov     ax,[slips]
+        call    decw
+        SAY     13,10,' That is the address counter (U4, U5, U8, U9, U15, U16) or its clock, not the chips',13,10
+.ok:    ret
+.key:   jmp     halt
+.seed:  mov     bl,[slot]               ; BP = start of the sequence, CL = inverted or not
+        mov     bh,0
+        mov     al,bl
+        mov     ah,bl
+        xor     ah,[passn]
+        mov     bp,ax
+        mov     cl,[passn]
+        and     cl,1
+        dec     cl
+        mov     dl,bl
+        xor     ax,ax
+        call    setadr
+        mov     dx,[base]
+        xor     di,di
+        ret
+%macro  NEXT 0                          ; AH = next byte
+        mov     ax,bp
+        shl     ax,1
+        shl     ax,1
+        add     ax,bp
+        add     ax,3711h
+        mov     bp,ax
+%endmacro
+.fill:  call    .seed
+.f:     NEXT
+        mov     al,ah
+        xor     al,cl
+        out     dx,al
+        inc     di
+        jnz     .f
+        ret
+.read:  call    .seed
+        mov     word [errs],0
+        mov     byte [tmpbad],0
+        mov     ch,cl
+.r:     NEXT
+        in      al,dx
+        xor     ah,ch
+        cmp     al,ah
+        jne     .e
+.r1:    inc     di
+        jnz     .r
+        mov     al,[tmpbad]
+        cmp     al,0FFh                 ; all bits: a slip while writing, unless the
+        jne     .r2                     ; march found the same
+        cmp     [bad+bx],al
+        je      .r2
+        mov     ax,[errs]
+        add     [slips],ax
+        ret
+.r2:    or      [bad+bx],al
+        ret
+.e:     mov     cl,ah                   ; read it again with its own address
+        push    dx
+        mov     dl,bl
+        mov     ax,di
+        call    setadr                  ; this also puts the counter right again
+        call    rd
+        pop     dx
+        cmp     al,cl
+        je      .slip
+        call    report
+        xor     al,cl
+        or      [tmpbad],al
+        jmp     .r1
+.slip:  inc     word [slips]
+        jmp     .r1
+
 clrbad: push    ds
         pop     es
         mov     di,bad
@@ -1158,7 +1436,8 @@ clrbad: push    ds
 
 ; ============================================================================
 ; After a pass: print bad address lines and carries, set wrong
-judge:  mov     al,[mapbad]
+judge:  mov     byte [lineerr],0
+        mov     al,[mapbad]
         mov     [wrong],al
         mov     bx,bad
         mov     cx,256
@@ -1173,6 +1452,7 @@ judge:  mov     al,[mapbad]
         or      ax,ax
         jz      .b3
         mov     byte [wrong],1
+        mov     byte [lineerr],1
 .b3:    loop    .b2
         cmp     byte [wrong],0
         je      .e
@@ -1210,7 +1490,7 @@ judge:  mov     al,[mapbad]
         mov     ax,bx
         shr     ax,1
         call    decw
-        SAY     ' (197B: U'
+        SAY     ' (U'
         push    bx
         mov     bx,ax
         shr     bx,2
@@ -1257,7 +1537,7 @@ chips:  cmp     byte [seen],0
         mov     al,bl
         call    hex1
         pop     ax
-        SAY     ' in all rows: the data buffers (197B: U13, U19) or a short, not the chips',13,10
+        SAY     ' in all rows: the data buffers (U13, U19) or a short, not the chips',13,10
 .ev1:   inc     bx
         loop    .ev
         mov     word [unitcb],.list
@@ -1296,7 +1576,12 @@ chips:  cmp     byte [seen],0
         push    ax
         mov     al,bl
         call    hex1
+        or      bl,[rown]
         pop     ax
+        jnz     .l3
+        SAY     ' (the chip below row 7)'
+.l3:    mov     bl,8                    ; back to the bit number
+        sub     bl,cl
         SAY     '   '
         call    .rng
 .l2:    inc     bx
@@ -1305,7 +1590,7 @@ chips:  cmp     byte [seen],0
 .whole: and     ah,ch
         jz      .n
         call    brow
-        SAY     ', all bits: the RAS line of that row (197B: U10) before the chips   '
+        SAY     ', all bits: the RAS line of that row (U10) before the chips   '
 .rng:   push    ax
         mov     ah,[unit]
         call    range
@@ -1449,6 +1734,7 @@ rputs:  mov     ah,[cs:si]
 
 pics:   db      11h,50h, 20h,51h, 80h,51h, 1,51h, 0FFh,51h      ; master, slave on IR7
         db      11h,52h, 28h,53h, 7,53h, 1,53h, 0FFh,53h        ; slave
+backs:  db      0,55h,33h,0Fh
 dpat:   db      0,0FFh,55h,0AAh,1,2,4,8,10h,20h,40h,80h
         db      0FEh,0FDh,0FBh,0F7h,0EFh,0DFh,0BFh,7Fh
 dpatend:
@@ -1456,7 +1742,7 @@ cchip:  db      16,15,9,8,5,4           ; 197B: counter chips, lowest 4 bits fir
 mstop:  db      13,10,'STOPPED: exception',0
 mstack: db      ', stack:',0
 mkey:   db      13,10,'Any key starts again.',13,10,0
-hello:  db      13,10,13,10,'CompuPro M-Drive/H test for the 8088, v1',13,10
+hello:  db      13,10,13,10,'CompuPro M-Drive/H test for the 8088, v2',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100',13,10
         db      'All data on the M-Drive/H will be lost.',13,10,0
 mload:  db      13,10,'The program is damaged: bad load or bad RAM at 001000-003FFF. Sum',0

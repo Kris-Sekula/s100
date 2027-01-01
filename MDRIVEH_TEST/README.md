@@ -1,10 +1,10 @@
 # M-Drive/H tester for the CompuPro CPU 8085/88
 
-A boot disk that finds CompuPro M-Drive/H boards (197B and 197C), checks their data lines, address lines and address counter, and names bad chips by the row and bit printed on the board. It needs no operating system. **All data on the M-Drive/H is lost.**
+A boot disk that finds CompuPro M-Drive/H boards (197B and 197C), tests every byte, the address lines and the address counter, and names bad chips by the row and bit printed on the board. It needs no operating system. **All data on the M-Drive/H is lost.**
 
 ## Status
 
-Version 1 has run only in an emulator, not on real hardware. It does not test every byte yet: only a few dozen addresses in each 64K.
+Version 1, which had only the quick tests, found a real 197B and ran 45 passes on it without errors. Version 2 adds the tests of every byte and has run only in an emulator so far. No 197C has been tried yet.
 
 ## What it needs
 
@@ -27,10 +27,20 @@ The M-Drive/H goes at ports C6 and C7: S1-1, S1-2, S1-6 and S1-7 OFF, S1-3 to S1
 - **Row 0, bit 0 is not in line with the rest of row 0.** It sits below row 7, bit 0, on both boards.
 - Chip numbers that the program gives for the 197B (U4 to U19) are the same on the 197C.
 
+## Tests
+
+| Test | What it does |
+|---|---|
+| Quick tests, about 1 second | Data lines, address lines, and the carries of the address counter |
+| Every byte | March C-: each byte is written and read several times, upwards and downwards, each with its own address |
+| All together | Fills all boards in a row, leaves them alone for 10 s so that only their refresh keeps the data, then reads them in a row |
+
+The test repeats until you press a key or a pass has errors. Then it shows a menu with the list of bad chips. Key Q runs only the quick tests.
+
 ## If it stops
 
 A board holds the CPU until its RAM controller is ready. If the controller is dead, the CPU stops. The last line then shows the address, and the address tells the board: `080000, write` is the second 512K board. Reset to start again.
 
 ## Building
 
-You need NASM and Python 3: `python3 build.py` writes `S100_MDRV88_v1.img`, CRC32 `7285D646`.
+You need NASM and Python 3: `python3 build.py` writes `S100_MDRV88_v2.img`, CRC32 `41174CBD`.
