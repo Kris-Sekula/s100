@@ -11,7 +11,9 @@ Version 2 works on real hardware. Both boards passed without errors:
 | 197B | 512K, 197B | 2 min 10 s |
 | 197C with 64 x 41256 | 2048K, 197C with 64 chips of 256K | 8 min 11 s |
 
-Each 64K takes 13 seconds. Bad chips and other faults have been found only in an emulator so far, because both boards are good. A 197C with 16 chips or with 4164s, and several boards at once, have also been tried only there.
+Each 64K takes 13 seconds. In a blind test with one chip pulled from the 197C, version 2 named one chip, row 3, bit 5. It also gave a false warning about the address counter, which version 3 no longer does. Version 3 has run only in an emulator so far.
+
+Tried only in an emulator: single bad cells, lost data, faults of the address lines and the counter, a 197C with 16 chips or with 4164s, and several boards at once.
 
 ## What it needs
 
@@ -50,4 +52,4 @@ A board holds the CPU until its RAM controller is ready. If the controller is de
 
 ## Building
 
-You need NASM and Python 3: `python3 build.py` writes `S100_MDRV88_v2.img`, CRC32 `41174CBD`.
+You need NASM and Python 3: `python3 build.py` writes `S100_MDRV88_v3.img`, CRC32 `33C4C73A`.

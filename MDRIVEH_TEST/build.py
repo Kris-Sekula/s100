@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds S100_MDRV88_v2.img, the M-Drive/H test for the CPU 8085/88, as a boot disk.
+"""Builds S100_MDRV88_v3.img, the M-Drive/H test for the CPU 8085/88, as a boot disk.
 Needs NASM (https://www.nasm.us); set the variable NASM if it isn't in the PATH.
 
 Disk: 8" SSDD CompuPro layout, 625920 bytes: track 0 = 26 x 128 bytes FM, tracks 1-76 =
@@ -108,7 +108,7 @@ def loader():
 def program():
     nasm = os.environ.get('NASM') or shutil.which('nasm') or os.path.expanduser('~/NASM/nasm.exe')
     out = os.path.join(HERE, 'tmp.bin')
-    subprocess.run([nasm, '-f', 'bin', os.path.join(HERE, 's100_mdrv88_v2.asm'), '-o', out], check=True)
+    subprocess.run([nasm, '-f', 'bin', os.path.join(HERE, 's100_mdrv88_v3.asm'), '-o', out], check=True)
     with open(out, 'rb') as f: d = bytearray(f.read())
     os.remove(out)
     assert len(d) % 2 == 0 and int.from_bytes(d[3:5], 'little') == len(d) <= 0x3000, len(d)
@@ -128,5 +128,5 @@ def image():
 
 if __name__ == '__main__':
     img = image()
-    with open(os.path.join(HERE, 'S100_MDRV88_v2.img'), 'wb') as f: f.write(img)
-    print(f'S100_MDRV88_v2.img  {len(img)} bytes  crc32 {zlib.crc32(img):08X}')
+    with open(os.path.join(HERE, 'S100_MDRV88_v3.img'), 'wb') as f: f.write(img)
+    print(f'S100_MDRV88_v3.img  {len(img)} bytes  crc32 {zlib.crc32(img):08X}')

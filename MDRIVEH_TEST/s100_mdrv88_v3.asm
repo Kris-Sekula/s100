@@ -1,5 +1,5 @@
 ; ============================================================================
-; CompuPro M-Drive/H test for the 8088 of a CompuPro CPU 8085/88           v2
+; CompuPro M-Drive/H test for the 8088 of a CompuPro CPU 8085/88           v3
 ; Made from the CPU 8085/88 memory test v7.
 ;
 ; Cards: CPU 8085/88, DISK 1A, System Support 1 at I/O 50h with RAM at 0FF000h, good RAM
@@ -80,10 +80,12 @@ unitcb  resw    1                       ; for units
 quick   resb    1                       ; 1 = without the tests of every byte
 lineerr resb    1                       ; 1 = address lines or counter bad
 tmpbad  resb    1                       ; bad bits of a slot in the fill test
+slipor  resb    1                       ; the bits that were wrong in those bytes
 rown    resb    1                       ; row printed last
 back    resb    1                       ; march background
         alignb  2
 errs    resw    1                       ; errors in this slot
+slipn   resw    1                       ; in this slot, see .read
 slips   resw    1                       ; bytes wrong in a row but right on their own
 WEND:
 TOP     equ     7F8h
@@ -1392,6 +1394,8 @@ together:
 .read:  call    .seed
         mov     word [errs],0
         mov     byte [tmpbad],0
+        mov     word [slipn],0
+        mov     byte [slipor],0
         mov     ch,cl
 .r:     NEXT
         in      al,dx
@@ -1400,7 +1404,17 @@ together:
         jne     .e
 .r1:    inc     di
         jnz     .r
-        mov     al,[tmpbad]
+        mov     cl,[slipor]             ; right when read again. The same one or two bits
+        call    count                   ; every time: an unreliable chip
+        cmp     word [slipn],2
+        jb      .r3
+        cmp     ch,2
+        ja      .r3
+        or      [bad+bx],cl
+        jmp     short .r4
+.r3:    mov     ax,[slipn]              ; else a slip of the counter
+        add     [slips],ax
+.r4:    mov     al,[tmpbad]
         cmp     al,0FFh                 ; all bits: a slip while writing, unless the
         jne     .r2                     ; march found the same
         cmp     [bad+bx],al
@@ -1411,6 +1425,7 @@ together:
 .r2:    or      [bad+bx],al
         ret
 .e:     mov     cl,ah                   ; read it again with its own address
+        push    ax
         push    dx
         mov     dl,bl
         mov     ax,di
@@ -1419,12 +1434,21 @@ together:
         pop     dx
         cmp     al,cl
         je      .slip
+        inc     sp                      ; drop the first read
+        inc     sp
         call    report
         xor     al,cl
         or      [tmpbad],al
         jmp     .r1
-.slip:  inc     word [slips]
-        jmp     .r1
+.slip:  pop     ax                      ; AL = first read, AH = written
+        xor     al,ah
+        mov     ah,[bad+bx]             ; a missing or dead chip doesn't always read the
+        not     ah                      ; same, so bits known to be bad say nothing here
+        and     al,ah
+        jz      .s1
+        or      [slipor],al
+        inc     word [slipn]
+.s1:    jmp     .r1
 
 clrbad: push    ds
         pop     es
@@ -1742,7 +1766,7 @@ cchip:  db      16,15,9,8,5,4           ; 197B: counter chips, lowest 4 bits fir
 mstop:  db      13,10,'STOPPED: exception',0
 mstack: db      ', stack:',0
 mkey:   db      13,10,'Any key starts again.',13,10,0
-hello:  db      13,10,13,10,'CompuPro M-Drive/H test for the 8088, v2',13,10
+hello:  db      13,10,13,10,'CompuPro M-Drive/H test for the 8088, v3',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100',13,10
         db      'All data on the M-Drive/H will be lost.',13,10,0
 mload:  db      13,10,'The program is damaged: bad load or bad RAM at 001000-003FFF. Sum',0
