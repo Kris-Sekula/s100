@@ -23,7 +23,9 @@ The M-Drive/H goes at ports C6 and C7: S1-1, S1-2, S1-6 and S1-7 OFF, S1-3 to S1
 - With 64K chips (4164) a 197C has a quarter of that size, and the map shows `+===`.
 - 256K chips in a 197B count as 64K, because their pin 1 is grounded.
 - The program tells the boards apart by the map. If it is wrong, choose the type with key T.
-- The row order on the 197C is an assumption that still has to be checked on a real board.
+- On the 2 MB 197C the lowest 256K is row 0. On the 512K 197C the lowest 256K is row 6, the highest is row 7 (197C manual).
+- **Row 0, bit 0 is not in line with the rest of row 0.** It sits below row 7, bit 0, on both boards.
+- Chip numbers that the program gives for the 197B (U4 to U19) are the same on the 197C.
 
 ## If it stops
 
