@@ -1,0 +1,34 @@
+# M-Drive/H tester for the CompuPro CPU 8085/88
+
+A boot disk that finds CompuPro M-Drive/H boards (197B and 197C), checks their data lines, address lines and address counter, and names bad chips by the row and bit printed on the board. It needs no operating system. **All data on the M-Drive/H is lost.**
+
+## Status
+
+Version 1 has run only in an emulator, not on real hardware. It does not test every byte yet: only a few dozen addresses in each 64K.
+
+## What it needs
+
+The same setup as the [CPU 8085/88 RAM tester](../CPU8088_RAM_TEST#setting-up): CPU 8085/88, DISK 1A with an 8" drive or a Gotek, System Support 1 with its RAM on, and a good memory card at 000000 (at least 32K).
+
+The M-Drive/H goes at ports C6 and C7: S1-1, S1-2, S1-6 and S1-7 OFF, S1-3 to S1-5 ON. Key P tests at other ports. Every board needs its own setting of S1-8 to S1-10. All three ON is board 1.
+
+## Board types
+
+| Board | Chips | Size | Address bits for the row |
+|---|---|---|---|
+| 197B | 64 of 64K x 1 | 512K | 16 to 18 |
+| 197C | 16 of 256K x 1, rows 6 and 7 | 512K | 18 |
+| 197C | 64 of 256K x 1 | 2 MB | 18 to 20 |
+
+- With 64K chips (4164) a 197C has a quarter of that size, and the map shows `+===`.
+- 256K chips in a 197B count as 64K, because their pin 1 is grounded.
+- The program tells the boards apart by the map. If it is wrong, choose the type with key T.
+- The row order on the 197C is an assumption that still has to be checked on a real board.
+
+## If it stops
+
+A board holds the CPU until its RAM controller is ready. If the controller is dead, the CPU stops. The last line then shows the address, and the address tells the board: `080000, write` is the second 512K board. Reset to start again.
+
+## Building
+
+You need NASM and Python 3: `python3 build.py` writes `S100_MDRV88_v1.img`, CRC32 `7285D646`.
