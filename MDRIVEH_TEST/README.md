@@ -4,7 +4,7 @@ A boot disk that finds CompuPro M-Drive/H boards (197B and 197C), tests every by
 
 ## Status
 
-Version 1, which had only the quick tests, found a real 197B and ran 45 passes on it without errors. Version 2 adds the tests of every byte and has run only in an emulator so far. No 197C has been tried yet.
+Version 2 works on a real 197B: three passes over all 512K without errors, at 13 seconds for each 64K and a little over 2 minutes for a pass. It has found bad chips and other faults only in an emulator so far. No 197C has been tried yet.
 
 ## What it needs
 
