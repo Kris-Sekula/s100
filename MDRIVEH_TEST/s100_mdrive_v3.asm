@@ -1,12 +1,16 @@
 ; ============================================================================
-; CompuPro M-Drive/H test for the 8088 of a CompuPro CPU 8085/88           v3
+; CompuPro M-Drive/H test for the CompuPro CPU 8085/88, 86/87 and 286      v3
 ; Made from the CPU 8085/88 memory test v7.
 ;
-; Cards: CPU 8085/88, DISK 1A, System Support 1 at I/O 50h with RAM at 0FF000h, good RAM
+; One source for all three: only the name on the screen differs. Assemble with -dCPU=88, 86
+; or 286. It uses only 8086 instructions, and the 286 stays in real mode.
+;
+; Cards: CPU, DISK 1A, System Support 1 at I/O 50h (for the 8088 with RAM at 0FF000h), good RAM
 ; from 000000h to 004FFFh, and the M-Drive/H boards to test. All data on them is lost.
 ;
-; The 8085 part (see build.py) loads this program from tracks 1 and 2 to 001000h and
-; swaps to the 8088, which starts here at 0000:1000.
+; Track 0 loads this program from tracks 1 and 2 to 001000h. On the CPU 8085/88 that is 8085
+; code (see build.py), which then swaps to the 8088. On the others it is loader86_v3.asm.
+; The program starts here at 0000:1000.
 ;
 ; 000000h exception vectors   000800h variables and stack   001000h-003FFFh program
 ; 004000h-004FFFh what was read while looking for boards
@@ -90,6 +94,11 @@ slips   resw    1                       ; bytes wrong in a row but right on thei
 WEND:
 TOP     equ     7F8h
 
+%macro  IOGAP 0                         ; a pause between two accesses to a slow chip,
+  %if CPU = 286                         ; as in the CPU 286 memory test
+        jmp     short $+2
+  %endif
+%endmacro
 %macro  SAY 1+
         call    say
         db      %1,0
@@ -137,7 +146,7 @@ TOP     equ     7F8h
 plen:   dw      progend-1000h           ; length
         db      0                       ; (at an even address)
         dw      0                       ; set by build.py: sum of all words = 0
-; Exceptions 0 to 4 and NMI. The 8088 has no more
+; Exceptions 0 to 4 and NMI, on the 286 up to 16
 trap:                                   ; 4 bytes each
 %assign i 0
 %rep 32
@@ -171,10 +180,13 @@ start:  cli
         xor     cx,cx
 .wait:  loop    .wait                   ; let the loader's last character out
         in      al,UCMD                 ; 9600 baud, 8 data bits, no parity, 1 stop bit
+        IOGAP
         mov     al,4Eh
         out     UMODE,al
+        IOGAP
         mov     al,7Eh
         out     UMODE,al
+        IOGAP
         mov     al,27h
         out     UCMD,al
         RPUTS   hello
@@ -201,11 +213,14 @@ start:  cli
         inc     si
         mov     dl,ah
         out     dx,al
+        IOGAP
         loop    .pic
         mov     al,34h                  ; 8253 counter 0 free running
         out     CLKC,al
+        IOGAP
         xor     al,al
         out     CLK,al
+        IOGAP
         out     CLK,al
         mov     dx,WSEG                 ; the variables and the buffer need good RAM
         mov     bp,.f1
@@ -1335,8 +1350,10 @@ together:
         xor     bx,bx
 .h:     mov     al,0                    ; counts down, wraps every 65536
         out     CLKC,al
+        IOGAP
         in      al,CLK
         mov     ah,al
+        IOGAP
         in      al,CLK
         xchg    al,ah
         cmp     ax,bx
@@ -1766,7 +1783,17 @@ cchip:  db      16,15,9,8,5,4           ; 197B: counter chips, lowest 4 bits fir
 mstop:  db      13,10,'STOPPED: exception',0
 mstack: db      ', stack:',0
 mkey:   db      13,10,'Any key starts again.',13,10,0
-hello:  db      13,10,13,10,'CompuPro M-Drive/H test for the 8088, v3',13,10
+hello:  db      13,10,13,10,'CompuPro M-Drive/H test for the '
+%if CPU = 88
+        db      '8088'
+%elif CPU = 86
+        db      '8086'
+%elif CPU = 286
+        db      'CPU 286'
+%else
+  %error CPU must be 88, 86 or 286
+%endif
+        db      ', v3',13,10
         db      'Project details: https://github.com/Kris-Sekula/s100',13,10
         db      'All data on the M-Drive/H will be lost.',13,10,0
 mload:  db      13,10,'The program is damaged: bad load or bad RAM at 001000-003FFF. Sum',0

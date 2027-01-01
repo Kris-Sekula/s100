@@ -1,10 +1,18 @@
-# M-Drive/H tester for the CompuPro CPU 8085/88
+# M-Drive/H tester for the CompuPro CPU 8085/88, CPU 86/87 and CPU 286
 
 A boot disk that finds CompuPro M-Drive/H boards (197B and 197C), tests every byte, the address lines and the address counter, and names bad chips by the row and bit printed on the board. It needs no operating system. **All data on the M-Drive/H is lost.**
 
+There is one disk for each CPU card. The test is the same on all three.
+
+| CPU card | Disk image | CRC32 | Status |
+|---|---|---|---|
+| CPU 8085/88 | `S100_MDRV88_v3.img` | `33C4C73A` | Works on real hardware |
+| CPU 86/87 | `S100_MDRV86_v3.img` | `17E3DF1D` | Only tried in an emulator |
+| CPU 286 | `S100_MDRV286_v3.img` | `5EE31FF1` | Only tried in an emulator |
+
 ## Status
 
-Version 2 works on real hardware. Both boards passed without errors:
+These runs were on a real CPU 8085/88. Version 2 passed both boards without errors:
 
 | Board | Detected as | Time for a pass |
 |---|---|---|
@@ -24,7 +32,17 @@ Bad chips:
 
 ## What it needs
 
-The same setup as the [CPU 8085/88 RAM tester](../CPU8088_RAM_TEST#setting-up): CPU 8085/88, DISK 1A with an 8" drive or a Gotek, System Support 1 with its RAM on, and a good memory card at 000000 (at least 32K).
+- A DISK 1A with its boot EPROM, and an 8" drive or a Gotek
+- A System Support 1 with its ports at 50h, and a terminal at 9600 baud, 8 data bits, no parity
+- A good memory card at 000000, at least 32K, that obeys PHANTOM*
+
+| CPU card | Switches |
+|---|---|
+| CPU 8085/88 | As for its [RAM tester](../CPU8088_RAM_TEST#setting-up). The RAM on the System Support 1 must be on |
+| CPU 86/87 | As for its [RAM tester](../CPU8086_RAM_TEST#setting-up). DISK 1A S1: 1 OFF, 2 ON, 3 OFF, 4 ON, 5 ON, 6 OFF, 7 ON, 8 OFF |
+| CPU 286 | S1-4 ON, so that it boots from the disk and not from EPROMs on the card. DISK 1A as for the CPU 86/87 |
+
+Coming from the CPU 8085/88, only S1-3 on the DISK 1A changes, from ON to OFF.
 
 The M-Drive/H goes at ports C6 and C7: S1-1, S1-2, S1-6 and S1-7 OFF, S1-3 to S1-5 ON. Key P tests at other ports. Every board needs its own setting of S1-8 to S1-10. All three ON is board 1.
 
@@ -59,4 +77,6 @@ A board holds the CPU until its RAM controller is ready. If the controller is de
 
 ## Building
 
-You need NASM and Python 3: `python3 build.py` writes `S100_MDRV88_v3.img`, CRC32 `33C4C73A`.
+You need NASM and Python 3: `python3 build.py` writes the three images and prints their CRC32.
+
+`s100_mdrive_v3.asm` is the test for all three cards. `loader86_v3.asm` is the boot loader for the CPU 86/87 and CPU 286. The one for the CPU 8085/88 is in `build.py`.
